@@ -6,6 +6,7 @@ import {
   getDesktopDiagnostics,
   setPreviewSurface,
   type DesktopDiagnostics as Diagnostics,
+  type PreviewMode,
 } from "@/lib/native";
 
 interface Props {
@@ -19,12 +20,15 @@ export function DesktopDiagnostics({ t, connected }: Props) {
   const [failed, setFailed] = useState(false);
   const [changing, setChanging] = useState(false);
   const [surfaceFailed, setSurfaceFailed] = useState(false);
+  const [mode, setMode] = useState<PreviewMode>("desktop");
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setFailed(false);
     try {
-      setData(await getDesktopDiagnostics());
+      const snapshot = await getDesktopDiagnostics();
+      setData(snapshot);
+      if (snapshot.preview.requested) setMode(snapshot.preview.requested);
     } catch {
       setData(null);
       setFailed(true);
@@ -37,15 +41,13 @@ export function DesktopDiagnostics({ t, connected }: Props) {
     if (connected) void refresh();
   }, [connected, refresh]);
 
-  async function toggleSurface() {
+  async function updateSurface(enabled: boolean) {
     if (!data || changing) return;
     setChanging(true);
     setSurfaceFailed(false);
     try {
-      const visible = await setPreviewSurface(!data.previewVisible);
-      setData((previous) =>
-        previous ? { ...previous, previewVisible: visible } : previous,
-      );
+      const preview = await setPreviewSurface(enabled, mode);
+      setData((previous) => (previous ? { ...previous, preview } : previous));
     } catch {
       setSurfaceFailed(true);
       await refresh();
@@ -107,13 +109,42 @@ export function DesktopDiagnostics({ t, connected }: Props) {
             <p className="mt-1 text-sm text-muted-foreground">{t.surfaceHelp}</p>
           </div>
           <Button
-            variant={data?.previewVisible ? "outline" : "default"}
-            disabled={!connected || !data || loading || changing || (!data.previewVisible && !!data.monitorError)}
-            onClick={() => void toggleSurface()}
+            variant={data?.preview.visible ? "outline" : "default"}
+            disabled={!connected || !data || loading || changing || (!data.preview.visible && !!data.monitorError)}
+            onClick={() => void updateSurface(!data?.preview.visible)}
           >
-            {data?.previewVisible ? t.hideSurface : t.showSurface}
+            {data?.preview.visible ? t.hideSurface : t.showSurface}
           </Button>
         </div>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <label htmlFor="preview-mode" className="text-sm font-medium">{t.previewMode}</label>
+          <select
+            id="preview-mode"
+            className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
+            value={mode}
+            disabled={!connected || loading || changing}
+            onChange={(event) => setMode(event.target.value as PreviewMode)}
+          >
+            {(["desktop", "bottom", "normal", "alwaysOnTop"] as const).map((option) => (
+              <option key={option} value={option}>{t[option]}</option>
+            ))}
+          </select>
+          <Button
+            variant="outline"
+            disabled={!connected || !data?.preview.requested || loading || changing}
+            onClick={() => void updateSurface(true)}
+          >
+            {t.applyMode}
+          </Button>
+        </div>
+        {data?.preview.effective && (
+          <p className="mt-3 text-sm">{t.effectiveMode}: {t[data.preview.effective]}</p>
+        )}
+        {data?.preview.fallbackReason && (
+          <p role="status" className="mt-2 text-sm text-muted-foreground">
+            {t.fallbackHelp} ({t[data.preview.fallbackReason as keyof typeof t] ?? data.preview.fallbackReason})
+          </p>
+        )}
         {surfaceFailed && <p role="alert" className="mt-3 text-sm">{t.surfaceError}</p>}
       </Card>
       <p className="text-sm text-muted-foreground">{t.backgroundHelp}</p>

@@ -96,7 +96,7 @@ export function App() {
           </div>
         </div>
         <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-          {t.foundation} · {status?.version ?? "0.1.0"}
+          {t.foundation} · {status?.version ?? "0.1.1"}
         </span>
       </header>
 

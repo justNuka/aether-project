@@ -1,4 +1,4 @@
-//! Read-only Windows platform adapter. No shell state is modified.
+//! Windows platform adapter. Only Aether-owned preview windows may be modified.
 
 use serde::Serialize;
 
@@ -51,6 +51,9 @@ impl std::fmt::Display for MonitorError {
 }
 
 impl std::error::Error for MonitorError {}
+
+#[cfg(windows)]
+pub mod desktop_layer;
 
 #[cfg(windows)]
 mod monitors;

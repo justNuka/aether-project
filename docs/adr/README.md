@@ -6,3 +6,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0002 — Rust, Tauri and web UI](0002-desktop-stack.md)
 - [0003 — Non-invasive shell integration](0003-shell-safety.md)
 - [0004 — Licensing and distribution](0004-licensing.md)
+- [0005 — Experimental desktop hosting](0005-desktop-preview.md)

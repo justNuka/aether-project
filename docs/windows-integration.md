@@ -18,11 +18,13 @@ The 0.1.0 prototype uses EnumDisplayMonitors and GetMonitorInfoW for read-only d
 
 These are candidates. Prefer supported documented behavior; undocumented Progman/WorkerW parenting and taskbar window-class manipulation are experimental, not assumptions. Do not ship an integration that depends on unsupported behavior without an ADR, fallback and compatibility tests. No Explorer injection or system binary patches.
 
-## Current preview experiment
+## Current preview experiment (0.1.1)
 
-The preview is a standalone transparent Tauri window, always on bottom, non-focusable, absent from the taskbar and configured to ignore cursor input before showing. It is created on explicit request and destroyed when disabled. It has no IPC capability and no JavaScript. It uses the primary monitor work area and reported DPI for initial placement. DPI and transparency must be tested on physical Windows sessions; GetDpiForMonitor is awareness-dependent and not used as a guaranteed scale measurement.
+The preview remains non-focusable, transparent, click-through, absent from the taskbar and opt-in. It has no IPC capability or JavaScript. Its initial placement uses the primary monitor work area and reported DPI.
 
-It does not attach to Progman/WorkerW, change Explorer state, reserve screen space, or persist any shell mutation. Win+D, fullscreen and monitor changes may hide or displace it; remove/recreate after topology changes. No automatic display event subscription or fullscreen detection yet. This is a rendering/lifecycle proof of concept, not a desktop widget engine.
+Four modes are available: Desktop (experimental), Background (fallback), Normal and Always on top. Desktop searches for an existing compatible Explorer desktop host (WorkerW or raised Progman). It checks shell process ownership and matching DPI awareness contexts before changing the Aether window's child style, parenting and placement. It does not reposition, hide, subclass or otherwise modify an Explorer-owned HWND. It sends no private Explorer messages. Failed attachment destroys the attempted child and recreates an independent background window; diagnostics show requested/effective modes and the reason. The fallback may still be hidden by Win+D.
+
+A two-second worker checks host/window identity only while Desktop is requested. Recreating the host can trigger a rebuild, with manual retry after failed recovery. No automatic monitor topology event subscription or fullscreen detection yet. This is a proof of concept, not a widget engine. Structural attachment does not guarantee that WebView2 is composited correctly or remains visible with Win+D. Cross-process DPI mismatch is rejected rather than forcing a DPI reset. See [ADR 0005](adr/0005-desktop-preview.md).
 
 ## Mutation protocol
 
