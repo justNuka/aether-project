@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { DesktopDiagnostics } from "@/components/desktop-diagnostics";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { messages } from "@/lib/i18n";
@@ -95,7 +96,7 @@ export function App() {
           </div>
         </div>
         <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-          {t.foundation} · 0.0.1
+          {t.foundation} · {status?.version ?? "0.1.0"}
         </span>
       </header>
 
@@ -196,6 +197,8 @@ export function App() {
             ))}
           </dl>
         </Card>
+
+        <DesktopDiagnostics t={t} connected={native.kind === "connected"} />
 
         <section className="rounded-2xl border border-dashed border-border p-5">
           <h2 className="text-sm font-semibold">{t.roadmap}</h2>

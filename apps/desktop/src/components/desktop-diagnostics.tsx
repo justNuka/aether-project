@@ -1,0 +1,122 @@
+import { useCallback, useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import type { messages } from "@/lib/i18n";
+import {
+  getDesktopDiagnostics,
+  setPreviewSurface,
+  type DesktopDiagnostics as Diagnostics,
+} from "@/lib/native";
+
+interface Props {
+  t: (typeof messages)[keyof typeof messages];
+  connected: boolean;
+}
+
+export function DesktopDiagnostics({ t, connected }: Props) {
+  const [data, setData] = useState<Diagnostics | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [surfaceFailed, setSurfaceFailed] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      setData(await getDesktopDiagnostics());
+    } catch {
+      setData(null);
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (connected) void refresh();
+  }, [connected, refresh]);
+
+  async function toggleSurface() {
+    if (!data || changing) return;
+    setChanging(true);
+    setSurfaceFailed(false);
+    try {
+      const visible = await setPreviewSurface(!data.previewVisible);
+      setData((previous) =>
+        previous ? { ...previous, previewVisible: visible } : previous,
+      );
+    } catch {
+      setSurfaceFailed(true);
+      await refresh();
+    } finally {
+      setChanging(false);
+    }
+  }
+
+  return (
+    <>
+      <Card aria-labelledby="displays-heading">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="displays-heading" className="font-semibold">{t.displays}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{t.displaysHelp}</p>
+          </div>
+          <Button variant="outline" disabled={!connected || loading || changing} onClick={() => void refresh()}>
+            {t.refresh}
+          </Button>
+        </div>
+        {!connected ? (
+          <p className="mt-4 text-sm text-muted-foreground">{t.preview}</p>
+        ) : loading ? (
+          <p role="status" className="mt-4 text-sm">{t.checking}</p>
+        ) : failed || data?.monitorError ? (
+          <p role="alert" className="mt-4 text-sm">{t.displayError}</p>
+        ) : data?.monitors.length ? (
+          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            {data.monitors.map((monitor, index) => (
+              <div key={`${monitor.device}-${index}`} className="rounded-xl border border-border p-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="break-all text-sm font-semibold">{monitor.device}</p>
+                  {monitor.primary && <span className="rounded-full bg-primary/10 px-2 py-1 text-xs text-primary">{t.primary}</span>}
+                </div>
+                <dl className="mt-3 grid grid-cols-2 gap-3">
+                  {[
+                    [t.resolution, `${monitor.bounds.width} × ${monitor.bounds.height}`],
+                    [t.position, `${monitor.bounds.x}, ${monitor.bounds.y}`],
+                    [t.workArea, `${monitor.workArea.width} × ${monitor.workArea.height} · ${monitor.workArea.x}, ${monitor.workArea.y}`],
+                    [t.dpi, monitor.dpiX !== null && monitor.dpiY !== null ? `${monitor.dpiX} × ${monitor.dpiY}` : t.unknown],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <dt className="text-xs text-muted-foreground">{label}</dt>
+                      <dd className="mt-1 text-sm tabular-nums">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-4 text-sm text-muted-foreground">{t.noDisplays}</p>
+        )}
+      </Card>
+      <Card aria-labelledby="surface-heading">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="max-w-xl">
+            <h2 id="surface-heading" className="font-semibold">{t.surface}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{t.surfaceHelp}</p>
+          </div>
+          <Button
+            variant={data?.previewVisible ? "outline" : "default"}
+            disabled={!connected || !data || loading || changing || (!data.previewVisible && !!data.monitorError)}
+            onClick={() => void toggleSurface()}
+          >
+            {data?.previewVisible ? t.hideSurface : t.showSurface}
+          </Button>
+        </div>
+        {surfaceFailed && <p role="alert" className="mt-3 text-sm">{t.surfaceError}</p>}
+      </Card>
+      <p className="text-sm text-muted-foreground">{t.backgroundHelp}</p>
+    </>
+  );
+}

@@ -2,7 +2,7 @@
 
 ## Current status
 
-The 0.0.1 foundation includes a minimal Tauri application, Cargo/pnpm workspaces, a React settings window and Windows CI. Native desktop integration and installers are not implemented yet. The Windows build must be validated by CI and an interactive smoke test.
+The 0.1.0 desktop engine adds a tray, single-instance lifecycle, read-only monitor inventory and an opt-in independent transparent preview. Installers and persistent shell changes are not implemented. The Windows build must be validated by CI and an interactive smoke test.
 
 ## Windows prerequisites
 
@@ -23,7 +23,7 @@ pnpm install
 pnpm dev
 ```
 
-Run commands on the branch containing the scaffold. The first installation generates pnpm-lock.yaml; the first Cargo resolution generates Cargo.lock. Both must be reviewed and committed as soon as the initial resolution is available. Until then CI permits bootstrap resolution and uploads the lockfiles as an artifact; afterwards it uses frozen/locked installs. Remove the bootstrap fallback after the lockfiles are committed.
+Run commands on the branch containing the scaffold. The first installation generates pnpm-lock.yaml; the first Cargo resolution generates Cargo.lock. Both must be reviewed and committed as soon as the initial resolution is available. Until then CI permits bootstrap resolution and uploads the lockfiles as an artifact; afterwards it uses frozen/locked installs. Remove the bootstrap fallback after the lockfiles are committed. If upgrading from 0.0.1, run pnpm install and cargo generate-lockfile or let cargo update the workspace lockfile before committing it. CI disables automatic setup-node package-manager caching because pnpm is installed in the next step.
 
 ## Commands from the root
 
@@ -46,7 +46,7 @@ Build the frontend before running standalone Rust tests/lint if required by the 
 
 ## Smoke test on Windows
 
-Start with `pnpm dev`. Verify that the settings window opens, the native engine reports connected and version 0.0.1, the platform is windows, shell changes and telemetry are disabled. Change language and theme, close/reopen and verify local preferences persist. Test system theme changes, keyboard navigation and window resizing. Close the app and confirm no desktop or taskbar change. In browser-only preview, confirm native engine is unavailable rather than a simulated connected state.
+Start with `pnpm dev`. Verify that the settings window opens, the native engine reports connected and version 0.1.0, the platform is windows, shell changes and telemetry are disabled. Change language and theme, close/reopen and verify local preferences persist. Test system theme changes, keyboard navigation and window resizing. Close settings and verify the process and tray remain available; left-click the tray and verify settings reopens. Launch a second instance and verify it opens existing settings instead of starting another host. Compare reported monitor resolution, work area and DPI against Windows Display Settings (DPI is diagnostic and may depend on awareness). Enable the preview, verify clicks reach the underlying desktop, switch to a normal app, then remove it. Disconnect/reconnect a monitor and refresh; recreate the preview after topology changes. Test mixed DPI, negative positions, Win+D, fullscreen, sleep and Explorer restart. Quit through the tray and confirm all Aether windows and processes disappear and native desktop/taskbar state is unchanged. Forced termination should also leave the native desktop unchanged. In browser-only preview, confirm native engine is unavailable rather than a simulated connected state.
 
 ## Conventions
 

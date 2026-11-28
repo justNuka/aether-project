@@ -17,8 +17,8 @@ Proposed milestone sequence; not release promises or delivery dates. Each milest
 ## Next concrete steps
 
 1. Select an open-source license and verify the product name before distribution.
-2. Initialize a minimal Tauri 2 / React / TypeScript / Vite desktop app with pnpm and Cargo workspaces, tracked lockfiles, formatting and Windows CI.
-3. Build tray and settings lifecycle; add a read-only monitor enumeration vertical slice.
-4. Measure the complete process tree before adding additional visual surfaces.
+2. Validate the initial workspace and commit resolved lockfiles; complete Windows CI.
+3. Validate the tray and single-instance lifecycle, monitor inventory and optional transparent preview on Windows; automate display change events after the initial manual tests.
+4. Measure the complete process tree with settings shown/hidden and preview enabled/disabled before adding widgets.
 
 Revisit milestones after technical spikes; create issues for independently testable work.

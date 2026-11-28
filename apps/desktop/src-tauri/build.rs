@@ -1,5 +1,10 @@
 fn main() {
-    let attributes = tauri_build::Attributes::new()
-        .app_manifest(tauri_build::AppManifest::new().commands(&["get_foundation_status"]));
+    let attributes = tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "get_foundation_status",
+            "get_desktop_diagnostics",
+            "set_preview_surface",
+        ]),
+    );
     tauri_build::try_build(attributes).expect("failed to run Tauri build script");
 }
