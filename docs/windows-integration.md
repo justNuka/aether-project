@@ -1,6 +1,6 @@
 # Windows integration and recovery
 
-Design proposal, not a claim about implemented functionality.
+The 0.1.0 prototype uses EnumDisplayMonitors and GetMonitorInfoW for read-only display inventory, plus GetDpiForMonitor as a best-effort reported effective DPI. Other integrations below remain proposals.
 
 ## API investigation
 
@@ -17,6 +17,12 @@ Design proposal, not a claim about implemented functionality.
 | System metrics | PDH / documented system APIs | Adaptive, low-rate polling only where necessary |
 
 These are candidates. Prefer supported documented behavior; undocumented Progman/WorkerW parenting and taskbar window-class manipulation are experimental, not assumptions. Do not ship an integration that depends on unsupported behavior without an ADR, fallback and compatibility tests. No Explorer injection or system binary patches.
+
+## Current preview experiment
+
+The preview is a standalone transparent Tauri window, always on bottom, non-focusable, absent from the taskbar and configured to ignore cursor input before showing. It is created on explicit request and destroyed when disabled. It has no IPC capability and no JavaScript. It uses the primary monitor work area and reported DPI for initial placement. DPI and transparency must be tested on physical Windows sessions; GetDpiForMonitor is awareness-dependent and not used as a guaranteed scale measurement.
+
+It does not attach to Progman/WorkerW, change Explorer state, reserve screen space, or persist any shell mutation. Win+D, fullscreen and monitor changes may hide or displace it; remove/recreate after topology changes. No automatic display event subscription or fullscreen detection yet. This is a rendering/lifecycle proof of concept, not a desktop widget engine.
 
 ## Mutation protocol
 

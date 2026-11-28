@@ -1,6 +1,6 @@
 # Architecture
 
-Status: minimal foundation implemented; desktop integration remains a proposed design. The host exposes one read-only command to the settings window.
+Status: desktop engine prototype. The host exposes read-only status and monitor diagnostics plus a narrow opt-in preview command to settings.
 
 ## Boundaries
 
@@ -32,11 +32,11 @@ benchmarks/         Benchmark protocol and results
 .github/            Contribution and later CI configuration
 ```
 
-The root Cargo and pnpm workspaces are scaffolded. aether-core exposes a read-only foundation status; aether-windows will be introduced with real Windows API integration. Keep desktop-specific orchestration in apps/desktop/src-tauri. Do not add a separate renderer, dock, widget, theme or plugin crate until a real feature warrants it. Future products belong in apps/ only when work starts.
+The root Cargo and pnpm workspaces are scaffolded. aether-core exposes a read-only foundation status; aether-windows provides read-only Win32 monitor enumeration. Keep desktop-specific orchestration in apps/desktop/src-tauri. Do not add a separate renderer, dock, widget, theme or plugin crate until a real feature warrants it. Future products belong in apps/ only when work starts.
 
 ## Lifecycle
 
-Start in a safe state with native shell unchanged. Acquire a per-user single-instance guard before shell changes. Load and validate versioned configuration. Restore unfinished transactions before enabling modules. Enable modules explicitly, in dependency order; stop in reverse order and cancel workers. Closing settings should not terminate the tray process or require a persistent settings WebView if it is not needed.
+Start in a safe state with native shell unchanged. Acquire a per-user single-instance guard before shell changes. Load and validate versioned configuration. Restore unfinished transactions before enabling modules. Enable modules explicitly, in dependency order; stop in reverse order and cancel workers. Closing settings hides the window while retaining the tray process and the settings WebView. Releasing the hidden WebView is a future measured optimization. The single-instance plugin reopens the existing settings window; the tray Quit action exits the application. The optional preview is created only on request and destroyed on disable, without an IPC capability or JavaScript.
 
 Feature modules should define initialization, start, stop, health, and cleanup semantics. Errors are typed and scoped; one module failing should not take down unrelated features. Disabling a module releases native handles, windows, hooks and timers.
 
@@ -48,7 +48,7 @@ The initial presentation-only theme/language settings are stored in WebView loca
 
 ## Platform and compatibility
 
-Windows 11 is the initial development target. Windows 10 support, specific minimum builds, ARM64 and additional operating systems require separate decisions and tests. Prefer documented Windows APIs with capability detection. Handle Explorer recreation, monitor hotplug, per-monitor DPI, sleep/resume and fullscreen. No elevated privileges by default.
+Windows 11 is the initial development target. Windows 10 support, specific minimum builds, ARM64 and additional operating systems require separate decisions and tests. Prefer documented Windows APIs with capability detection. Handle Explorer recreation, monitor hotplug, per-monitor DPI, sleep/resume and fullscreen. In the current prototype, monitor snapshots are explicitly refreshed; automatic topology events and preview repositioning are deferred. No elevated privileges by default.
 
 ## Open decisions
 

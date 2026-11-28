@@ -1,7 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "Read-only status access for the local settings window.",
+  "description": "Native diagnostics and opt-in local preview controls for settings only.",
   "windows": ["settings"],
-  "permissions": ["allow-get-foundation-status"]
+  "permissions": [
+    "allow-get-foundation-status",
+    "allow-get-desktop-diagnostics",
+    "allow-set-preview-surface"
+  ]
 }

@@ -8,8 +8,12 @@ description = "Aether Desktop application host"
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
-tauri = { version = "2.11.1", features = [] }
+tauri = { version = "2.11.1", features = ["tray-icon"] }
 aether-core = { path = "../../../crates/aether-core" }
+
+aether-windows = { path = "../../../crates/aether-windows" }
+serde.workspace = true
+tauri-plugin-single-instance = "2"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
