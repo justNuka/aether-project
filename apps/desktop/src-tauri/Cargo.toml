@@ -1,0 +1,15 @@
+[package]
+name = "aether-desktop"
+version.workspace = true
+edition.workspace = true
+description = "Aether Desktop application host"
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "2.11.1", features = [] }
+aether-core = { path = "../../../crates/aether-core" }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

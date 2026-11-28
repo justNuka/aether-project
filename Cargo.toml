@@ -1,0 +1,10 @@
+[workspace]
+members = ["apps/desktop/src-tauri", "crates/aether-core"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }

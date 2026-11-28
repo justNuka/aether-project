@@ -1,0 +1,21 @@
+{
+  "name": "aether-project",
+  "private": true,
+  "version": "0.0.1",
+  "packageManager": "pnpm@10.11.0",
+  "engines": {
+    "node": ">=24 <25",
+    "pnpm": ">=10 <11"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @aether/desktop tauri dev",
+    "dev:web": "pnpm --filter @aether/desktop dev",
+    "build": "pnpm --filter @aether/desktop tauri build --no-bundle",
+    "build:web": "pnpm --filter @aether/desktop build",
+    "typecheck": "pnpm --filter @aether/desktop typecheck",
+    "lint": "pnpm --filter @aether/desktop lint",
+    "test": "pnpm --filter @aether/desktop test",
+    "format": "pnpm --filter @aether/desktop format",
+    "format:check": "pnpm --filter @aether/desktop format:check"
+  }
+}
