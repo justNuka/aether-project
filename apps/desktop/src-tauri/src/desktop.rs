@@ -77,24 +77,21 @@ pub async fn set_preview_surface(
         .or_else(|| monitors.first())
         .ok_or_else(|| "no monitor available".to_owned())?;
 
-    let window = WebviewWindowBuilder::new(
-        &app,
-        PREVIEW_LABEL,
-        WebviewUrl::App("surface.html".into()),
-    )
-    .title("Aether Desktop Preview")
-    .inner_size(PREVIEW_WIDTH, PREVIEW_HEIGHT)
-    .resizable(false)
-    .decorations(false)
-    .shadow(false)
-    .transparent(true)
-    .always_on_bottom(true)
-    .skip_taskbar(true)
-    .focused(false)
-    .focusable(false)
-    .visible(false)
-    .build()
-    .map_err(|error| error.to_string())?;
+    let window =
+        WebviewWindowBuilder::new(&app, PREVIEW_LABEL, WebviewUrl::App("surface.html".into()))
+            .title("Aether Desktop Preview")
+            .inner_size(PREVIEW_WIDTH, PREVIEW_HEIGHT)
+            .resizable(false)
+            .decorations(false)
+            .shadow(false)
+            .transparent(true)
+            .always_on_bottom(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .focusable(false)
+            .visible(false)
+            .build()
+            .map_err(|error| error.to_string())?;
 
     // Never show the preview unless its click-through and placement succeeded.
     if let Err(error) = window

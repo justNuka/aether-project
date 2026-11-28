@@ -7,28 +7,27 @@ use tauri::{
 pub const SETTINGS_LABEL: &str = "settings";
 
 pub fn show_settings(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
-        if let Err(error) = window
+    if let Some(window) = app.get_webview_window(SETTINGS_LABEL)
+        && let Err(error) = window
             .show()
             .and_then(|()| window.unminimize())
             .and_then(|()| window.set_focus())
-        {
-            eprintln!("could not show settings: {error}");
-        }
+    {
+        eprintln!("could not show settings: {error}");
     }
 }
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let settings = MenuItem::with_id(
-        app,
-        "settings",
-        "Settings / Paramètres",
-        true,
-        None::<&str>,
-    )?;
+    let settings = MenuItem::with_id(app, "settings", "Settings / Paramètres", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit / Quitter", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&settings, &quit])?;
-    let mut builder = TrayIconBuilder::with_id("aether-tray")
+    // generate_context embeds the application icon; a fallback ensures the
+    // background process always has a visible tray entry.
+    let icon = app.default_window_icon().cloned().unwrap_or_else(|| {
+        tauri::image::Image::new_owned([183, 164, 255, 255].repeat(16 * 16), 16, 16)
+    });
+    TrayIconBuilder::with_id("aether-tray")
+        .icon(icon)
         .tooltip("Aether Desktop")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -46,10 +45,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             {
                 show_settings(tray.app_handle());
             }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
+        })
+        .build(app)?;
     Ok(())
 }
