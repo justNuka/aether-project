@@ -1,6 +1,6 @@
 # Architecture
 
-Status: proposed foundation. No implementation exists yet.
+Status: minimal foundation implemented; desktop integration remains a proposed design. The host exposes one read-only command to the settings window.
 
 ## Boundaries
 
@@ -32,7 +32,7 @@ benchmarks/         Benchmark protocol and results
 .github/            Contribution and later CI configuration
 ```
 
-When the runnable application is scaffolded, use a root Cargo workspace and a pnpm workspace. Candidate first crates: aether-core and aether-windows. Keep desktop-specific orchestration in apps/desktop/src-tauri. Do not add a separate renderer, dock, widget, theme or plugin crate until a real feature warrants it. Future products belong in apps/ only when work starts.
+The root Cargo and pnpm workspaces are scaffolded. aether-core exposes a read-only foundation status; aether-windows will be introduced with real Windows API integration. Keep desktop-specific orchestration in apps/desktop/src-tauri. Do not add a separate renderer, dock, widget, theme or plugin crate until a real feature warrants it. Future products belong in apps/ only when work starts.
 
 ## Lifecycle
 
@@ -44,7 +44,7 @@ Feature modules should define initialization, start, stop, health, and cleanup s
 
 Use versioned DTOs and validated IPC requests. Emit snapshots on subscription then bounded incremental updates; coalesce noisy native events. No frontend polling of system state unless an API has no event mechanism and the interval is justified. Keep sensitive data out of generic event broadcasts.
 
-Store local preferences in an app-specific per-user data/config directory resolved through the platform. Use atomic writes, schema migration and backups; keep recovery metadata separate from ordinary preferences. JSON initially; SQLite only for a demonstrated need. Do not store secrets in plaintext configuration.
+The initial presentation-only theme/language settings are stored in WebView localStorage. Future native module preferences and recovery state must use an app-specific per-user data/config directory resolved through the platform. Use atomic writes, schema migration and backups; keep recovery metadata separate from ordinary preferences. JSON initially; SQLite only for a demonstrated need. Do not store secrets in plaintext configuration.
 
 ## Platform and compatibility
 

@@ -1,0 +1,75 @@
+name: Windows CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - name: Install pnpm
+        run: npm install --global pnpm@10.11.0
+      - name: Install frontend dependencies
+        shell: pwsh
+        run: |
+          if (Test-Path pnpm-lock.yaml) {
+            pnpm install --frozen-lockfile
+          } else {
+            Write-Warning "Bootstrap: generate and commit pnpm-lock.yaml before release."
+            pnpm install --no-frozen-lockfile
+          }
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Resolve Rust dependencies
+        shell: pwsh
+        run: |
+          if (!(Test-Path Cargo.lock)) {
+            Write-Warning "Bootstrap: generate and commit Cargo.lock before release."
+            cargo generate-lockfile
+          }
+      - name: Upload bootstrap lockfiles
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-lockfiles
+          path: |
+            Cargo.lock
+            pnpm-lock.yaml
+          if-no-files-found: error
+      - name: Frontend typecheck
+        run: pnpm typecheck
+      - name: Frontend lint
+        run: pnpm lint
+      - name: Frontend tests
+        run: pnpm test
+      - name: Build frontend
+        run: pnpm build:web
+      - name: Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Rust lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Rust tests
+        run: cargo test --locked --workspace
+      - name: Build desktop executable
+        run: pnpm build
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-desktop-windows
+          path: target/release/aether-desktop.exe
+          if-no-files-found: error

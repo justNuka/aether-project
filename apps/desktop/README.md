@@ -1,5 +1,5 @@
 # Aether Desktop
 
-Reserved home of the desktop application. The first implementation will use Tauri 2, React, TypeScript and Vite.
+Foundation application: Tauri 2 + React + TypeScript + Vite, with Tailwind CSS and initial locally owned shadcn-compatible UI primitives. The settings window supports English/French, system/light/dark preferences and one explicitly permissioned, read-only Rust status command.
 
-Planned scaffold: frontend under src/, native Tauri host under src-tauri/, application-specific assets and configuration. Start with a settings window, tray lifecycle and read-only native integration. No application files exist yet; follow the [development guide](../../docs/development.md).
+See the [development guide](../../docs/development.md) for setup. No tray, overlays, shell modifications, updater or installer yet.
