@@ -1,0 +1,55 @@
+# Architecture
+
+Status: proposed foundation. No implementation exists yet.
+
+## Boundaries
+
+```mermaid
+flowchart TD
+  UI[React settings and surfaces] -->|Typed Tauri commands| Host[Tauri application host]
+  Host --> Core[Rust core and module lifecycle]
+  Core --> Platform[Windows adapter]
+  Core --> Config[Versioned local configuration]
+  Platform --> OS[Win32 / COM / WinRT]
+  Core -->|Events and snapshots| Host
+  Host -->|Scoped events| UI
+```
+
+- Desktop host: process lifecycle, tray, settings, window creation and IPC. Keep commands thin.
+- Core: domain state, module lifecycle, configuration and interfaces independent of Windows/Tauri where practical.
+- Windows adapter: native resources, monitor/window enumeration, events and later shell integration; isolate unsafe code.
+- Frontend: React views, accessible interactions, theme tokens and localized strings. No direct system mutation.
+- Rendering: start with WebView2 for settings and one experimental surface. Evaluate native Direct2D/DirectComposition only if measurement identifies a bottleneck. Never assume a WebView per widget scales.
+
+## Initial physical layout
+
+```text
+apps/desktop/       Tauri host + React frontend
+crates/             Rust shared code as it becomes necessary
+packages/           Shared TypeScript packages when a second consumer exists
+docs/               Architecture and ADRs
+benchmarks/         Benchmark protocol and results
+.github/            Contribution and later CI configuration
+```
+
+When the runnable application is scaffolded, use a root Cargo workspace and a pnpm workspace. Candidate first crates: aether-core and aether-windows. Keep desktop-specific orchestration in apps/desktop/src-tauri. Do not add a separate renderer, dock, widget, theme or plugin crate until a real feature warrants it. Future products belong in apps/ only when work starts.
+
+## Lifecycle
+
+Start in a safe state with native shell unchanged. Acquire a per-user single-instance guard before shell changes. Load and validate versioned configuration. Restore unfinished transactions before enabling modules. Enable modules explicitly, in dependency order; stop in reverse order and cancel workers. Closing settings should not terminate the tray process or require a persistent settings WebView if it is not needed.
+
+Feature modules should define initialization, start, stop, health, and cleanup semantics. Errors are typed and scoped; one module failing should not take down unrelated features. Disabling a module releases native handles, windows, hooks and timers.
+
+## Data and event flow
+
+Use versioned DTOs and validated IPC requests. Emit snapshots on subscription then bounded incremental updates; coalesce noisy native events. No frontend polling of system state unless an API has no event mechanism and the interval is justified. Keep sensitive data out of generic event broadcasts.
+
+Store local preferences in an app-specific per-user data/config directory resolved through the platform. Use atomic writes, schema migration and backups; keep recovery metadata separate from ordinary preferences. JSON initially; SQLite only for a demonstrated need. Do not store secrets in plaintext configuration.
+
+## Platform and compatibility
+
+Windows 11 is the initial development target. Windows 10 support, specific minimum builds, ARM64 and additional operating systems require separate decisions and tests. Prefer documented Windows APIs with capability detection. Handle Explorer recreation, monitor hotplug, per-monitor DPI, sleep/resume and fullscreen. No elevated privileges by default.
+
+## Open decisions
+
+Exact dependency versions, minimum Windows build, renderer choice, extension sandbox, license, update channel and final product identity assets are pending. See ADRs.

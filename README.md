@@ -1,25 +1,45 @@
 # Aether Project
 
-**Aether Desktop** — a lightweight, customizable desktop experience for Windows.
+**Aether Desktop — Redefine your desktop.**
 
-Aether is an early-stage project built around Rust, Tauri and web technologies. Its goal is to provide a modular, local-first, privacy-conscious and reversible alternative to selected parts of the Windows desktop experience.
+Aether Desktop is a planned lightweight, modular desktop customization application for Windows, built with Rust, Tauri and modern web technologies. Aether Project is the monorepo for the application and its shared ecosystem.
 
-The repository will host the desktop application and shared components. No functional release is available yet.
+**Status:** foundation / pre-alpha. No executable or release is available yet.
 
-## Principles
+## Vision
 
-- Open development and auditable code; an open-source license will be selected before the first software release.
-- Modular by design: disabled features should not consume resources unnecessarily.
-- Local-first: core features work without an account or cloud connection.
-- Performance-first: measure the complete process tree and avoid unnecessary polling.
-- Privacy-first: no telemetry by default; explicit access to sensitive data.
-- Non-intrusive: no system file patches; changes must be reversible.
-- Customizable: users choose the components they want.
+Build a desktop that adapts to the user: configurable widgets, a dock, desktop shortcuts, themes and a dynamic information surface. Windows Explorer remains the system shell; Aether augments it without patching system files.
 
-## Initial repository layout
+- Open-source intent: transparent, auditable code and community contributions once a license is selected.
+- Modular-first: pay for the features you actually enable.
+- Local-first: core features work offline without accounts.
+- Performance-first: measure, optimize and avoid idle work.
+- Privacy-first: no telemetry by default, explicit permissions.
+- Non-intrusive: reversible changes and crash-safe restoration.
+- Customization-first: the user controls the experience.
 
-`apps/desktop` hosts the Tauri application, `crates` hosts shared Rust code, `packages` hosts shared web code when needed, and `docs` records design decisions and development guidance.
+## Repository
+
+| Directory | Purpose |
+| --- | --- |
+| [apps/desktop](apps/desktop/) | Aether Desktop (Tauri + React) |
+| [crates](crates/) | Shared native Rust components |
+| [packages](packages/) | Shared TypeScript packages when needed |
+| [docs](docs/) | Architecture, decisions and engineering documentation |
+| [benchmarks](benchmarks/) | Reproducible performance measurements |
+
+## Start here
+
+- [Project philosophy](docs/vision.md)
+- [Architecture](docs/architecture.md)
+- [Windows integration and recovery](docs/windows-integration.md)
+- [Roadmap](docs/roadmap.md)
+- [Development setup](docs/development.md)
+- [Performance](docs/performance.md)
+- [Security and privacy design](docs/security-privacy.md)
+- [Contribution guide](CONTRIBUTING.md)
+- [Agent instructions](AGENTS.md)
 
 ## License
 
-License selection is pending. Public visibility alone does not grant open-source redistribution rights.
+The intended direction is open source. The maintainer has not selected a license yet; public visibility does not grant permission to redistribute or modify the code beyond applicable GitHub terms and law. A license must be selected before the first software release.

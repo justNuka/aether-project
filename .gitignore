@@ -1,0 +1,26 @@
+# Rust
+/target/
+**/target/
+# Web / generated outputs
+node_modules/
+dist/
+coverage/
+.vite/
+.turbo/
+*.tsbuildinfo
+**/src-tauri/gen/
+# Local environment
+.env
+.env.*
+!.env.example
+*.local
+*.log
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+# Windows diagnostic artifacts
+*.etl
+*.dmp
+# Keep Cargo.lock and pnpm-lock.yaml tracked.

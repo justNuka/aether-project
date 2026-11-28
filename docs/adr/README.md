@@ -1,0 +1,8 @@
+# Architecture decision records
+
+ADRs record a decision, context and consequences. Use the next sequential number. Mark each decision Proposed, Accepted, Superseded or Rejected. Accepted here means agreed design direction, not implemented code.
+
+- [0001 — Monorepo](0001-monorepo.md)
+- [0002 — Rust, Tauri and web UI](0002-desktop-stack.md)
+- [0003 — Non-invasive shell integration](0003-shell-safety.md)
+- [0004 — Licensing and distribution](0004-licensing.md)
