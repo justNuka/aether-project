@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a reproducible problem
+title: "[Bug]: "
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description and expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Aether version or commit
+  - type: input
+    id: windows
+    attributes:
+      label: Windows build and architecture
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized diagnostics
+      description: Do not include secrets, clipboard content or personal data. Report security issues privately.
