@@ -7,7 +7,8 @@ use windows_sys::Win32::{
         GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetParent, GetShellWindow,
         GetWindowLongPtrW, GetWindowThreadProcessId, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
         IsIconic, IsWindow, IsWindowVisible, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SetWindowPos, ShowWindow, WS_CHILD, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_VISIBLE,
+        SWP_NOSIZE, SetWindowPos, ShowWindow, WS_CHILD, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WS_VISIBLE,
     },
 };
 

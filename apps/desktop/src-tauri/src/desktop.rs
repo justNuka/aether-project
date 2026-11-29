@@ -148,9 +148,10 @@ fn build_preview(app: &AppHandle, mode: PreviewMode) -> Result<WebviewWindow, St
         .focused(false)
         .focusable(false)
         .visible(false);
-    // Do not send a false always-on-top setting after selecting bottom.
+    // Desktop Z-order is exclusively managed by the native controller.
+    // Do not latch Tao's ALWAYS_ON_BOTTOM flag on an adaptive window.
     let builder = match mode {
-        PreviewMode::Desktop | PreviewMode::Bottom => builder.always_on_bottom(true),
+        PreviewMode::Bottom => builder.always_on_bottom(true),
         PreviewMode::AlwaysOnTop => builder.always_on_top(true),
         _ => builder,
     };
@@ -184,7 +185,14 @@ fn present_on_gui(
         let result = raw_handle(&window)
             .ok_or_else(|| "invalidWindow".to_owned())
             .and_then(|handle| {
-                desktop_layer::present_preview(handle, order).map_err(str::to_owned)
+                desktop_layer::present_preview(handle, order).map_err(str::to_owned)?;
+                if mode == PreviewMode::Desktop {
+                    let observed = desktop_layer::inspect_preview(handle);
+                    eprintln!(
+                        "desktop order applied: requested={order:?}, observed={observed:?}"
+                    );
+                }
+                Ok(())
             });
         let _ = sender.send(result);
     })
@@ -241,6 +249,8 @@ fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
             Duration::from_secs(1)
         };
         let mut last_observation = None;
+        let mut last_foreground = None;
+        let mut order_attempts = 0;
         loop {
             std::thread::sleep(interval);
             if is_shutting_down() {
@@ -258,6 +268,13 @@ fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
             };
             let status = snapshot(&state);
             let desktop_foreground = status.desktop_foreground;
+            if desktop_foreground != last_foreground {
+                last_foreground = desktop_foreground;
+                order_attempts = 0;
+                if state.status.fallback_reason.as_deref() == Some("zOrderRejected") {
+                    state.status.fallback_reason = None;
+                }
+            }
             let Some(native) = status.native else {
                 if state.recovery_attempted {
                     state.status.fallback_reason = Some("recoveryFailed".to_owned());
@@ -288,8 +305,28 @@ fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
                 }
             }
 
-            if should_restore(native, desktop_foreground)
-                && let (Some(window), Some(effective)) = (&state.window, status.effective)
+            if !should_restore(native, desktop_foreground) {
+                continue;
+            }
+            if let Some(foreground) = desktop_foreground
+                && native.topmost != foreground
+            {
+                if order_attempts >= 3 {
+                    if state.status.fallback_reason.as_deref() != Some("zOrderRejected") {
+                        eprintln!("desktop order rejected: foreground={foreground}");
+                        state.status.fallback_reason = Some("zOrderRejected".to_owned());
+                    }
+                    // Never intentionally leave a topmost Desktop overlay
+                    // above an application if lowering has been rejected.
+                    if !foreground {
+                        let _ = remove_window(&mut state);
+                        break;
+                    }
+                    continue;
+                }
+                order_attempts += 1;
+            }
+            if let (Some(window), Some(effective)) = (&state.window, status.effective)
                 && let Err(error) = present_on_gui(&app, window, effective)
             {
                 eprintln!("preview restore failed: {error}");
