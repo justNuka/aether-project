@@ -1,12 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod desktop;
+mod settings;
 mod tray;
 mod widget_model;
 mod widgets;
 
 use aether_core::FoundationStatus;
-use tauri::{Manager, WindowEvent};
+use tauri::{RunEvent, WindowEvent};
 
 #[tauri::command]
 fn get_foundation_status() -> FoundationStatus {
@@ -16,7 +17,7 @@ fn get_foundation_status() -> FoundationStatus {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_settings(app);
+            settings::show(app);
         }))
         .manage(desktop::PreviewGate::default())
         .manage(widgets::WidgetGate::default())
@@ -27,20 +28,12 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if !desktop::is_shutting_down()
-                && window.label() == tray::SETTINGS_LABEL
+                && window.label() == settings::LABEL
                 && let WindowEvent::CloseRequested { api, .. } = event
             {
-                // The tray remains available to reopen the settings window.
-                match window.hide() {
-                    Ok(()) => {
-                        api.prevent_close();
-                        widgets::cancel_edit_on_hide(window.app_handle().clone());
-                    }
-                    Err(error) => {
-                        eprintln!("could not hide settings: {error}");
-                        desktop::request_shutdown(window.app_handle().clone());
-                    }
-                }
+                // Release the settings WebView, but keep the tray and host alive.
+                api.prevent_close();
+                settings::close(window);
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -52,6 +45,15 @@ fn main() {
             widgets::edit_widgets,
             widgets::drag_widget
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run Aether Desktop");
+        .build(tauri::generate_context!())
+        .expect("failed to build Aether Desktop")
+        .run(|_app, event| {
+            if let RunEvent::ExitRequested { api, .. } = event
+                && !desktop::is_shutting_down()
+            {
+                // Tauri may request exit when the last window is destroyed.
+                // Only explicit tray shutdown may stop the background host.
+                api.prevent_exit();
+            }
+        });
 }
