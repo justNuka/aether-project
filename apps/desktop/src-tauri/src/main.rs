@@ -22,7 +22,8 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == tray::SETTINGS_LABEL
+            if !desktop::is_shutting_down()
+                && window.label() == tray::SETTINGS_LABEL
                 && let WindowEvent::CloseRequested { api, .. } = event
             {
                 // The tray remains available to reopen the settings window.
@@ -30,7 +31,7 @@ fn main() {
                     Ok(()) => api.prevent_close(),
                     Err(error) => {
                         eprintln!("could not hide settings: {error}");
-                        window.app_handle().exit(0);
+                        desktop::request_shutdown(window.app_handle().clone());
                     }
                 }
             }

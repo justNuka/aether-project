@@ -9,10 +9,12 @@ use windows_sys::Win32::{
     UI::{
         HiDpi::{AreDpiAwarenessContextsEqual, GetWindowDpiAwarenessContext},
         WindowsAndMessaging::{
-            EnumWindows, FindWindowExW, FindWindowW, GWL_STYLE, GetClientRect, GetParent,
-            GetShellWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow,
-            IsWindowVisible, SWP_FRAMECHANGED, SWP_NOACTIVATE, SetParent, SetWindowLongPtrW,
-            SetWindowPos, WS_CHILD, WS_POPUP,
+            EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClientRect,
+            GetParent, GetShellWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+            HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible,
+            SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_CHILD,
+            WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
         },
     },
 };
@@ -183,6 +185,74 @@ pub fn attach_preview(handle: isize, host: DesktopHost) -> Result<(), &'static s
             width,
             height,
             SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        ) == 0
+        {
+            return Err("positionFailed");
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePreviewState {
+    pub visible: bool,
+    pub minimized: bool,
+    pub click_through: bool,
+    pub attached: bool,
+    pub shown: bool,
+}
+
+pub fn inspect_preview(handle: isize, host: Option<DesktopHost>) -> Option<NativePreviewState> {
+    if !is_owned_window(handle) {
+        return None;
+    }
+    let hwnd = handle as HWND;
+    // SAFETY: read-only queries of the validated Aether-owned window.
+    unsafe {
+        Some(NativePreviewState {
+            visible: IsWindowVisible(hwnd) != 0,
+            minimized: IsIconic(hwnd) != 0,
+            click_through: GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT as isize != 0,
+            attached: host.is_some_and(|host| is_attached(handle, host)),
+            shown: GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE as isize != 0,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum PreviewOrder {
+    Attached,
+    Bottom,
+    Normal,
+    Top,
+}
+
+/// Restore only the owned preview, without taking focus. For child windows,
+/// preserve the sibling order chosen during desktop attachment.
+pub fn present_preview(handle: isize, order: PreviewOrder) -> Result<(), &'static str> {
+    if !is_owned_window(handle) {
+        return Err("invalidWindow");
+    }
+    let hwnd = handle as HWND;
+    let (after, extra_flags) = match order {
+        PreviewOrder::Attached => (null_mut(), SWP_NOZORDER),
+        PreviewOrder::Bottom => (HWND_BOTTOM, 0),
+        PreviewOrder::Normal => (HWND_NOTOPMOST, 0),
+        PreviewOrder::Top => (HWND_TOPMOST, 0),
+    };
+    // SAFETY: only the validated Aether preview is shown/reordered; no move,
+    // resize, activation or change to any Explorer-owned window.
+    unsafe {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        if SetWindowPos(
+            hwnd,
+            after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | extra_flags,
         ) == 0
         {
             return Err("positionFailed");

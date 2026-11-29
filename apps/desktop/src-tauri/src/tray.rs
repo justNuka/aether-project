@@ -7,6 +7,9 @@ use tauri::{
 pub const SETTINGS_LABEL: &str = "settings";
 
 pub fn show_settings(app: &AppHandle) {
+    if crate::desktop::is_shutting_down() {
+        return;
+    }
     if let Some(window) = app.get_webview_window(SETTINGS_LABEL)
         && let Err(error) = window
             .show()
@@ -33,7 +36,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "settings" => show_settings(app),
-            "quit" => app.exit(0),
+            "quit" => crate::desktop::request_shutdown(app.clone()),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

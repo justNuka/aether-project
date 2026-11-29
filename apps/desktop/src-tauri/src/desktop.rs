@@ -1,7 +1,7 @@
 use std::{
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::Duration,
@@ -9,7 +9,7 @@ use std::{
 
 use aether_windows::{
     MonitorInfo,
-    desktop_layer::{self, DesktopHost},
+    desktop_layer::{self, DesktopHost, NativePreviewState, PreviewOrder},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -19,6 +19,7 @@ use tauri::{
 const PREVIEW_WIDTH: f64 = 300.0;
 const PREVIEW_HEIGHT: f64 = 112.0;
 static NEXT_LABEL: AtomicU64 = AtomicU64::new(1);
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +37,7 @@ pub struct PreviewStatus {
     requested: Option<PreviewMode>,
     effective: Option<PreviewMode>,
     fallback_reason: Option<String>,
+    native: Option<NativePreviewState>,
 }
 
 #[derive(Default)]
@@ -44,6 +46,7 @@ struct PreviewState {
     status: PreviewStatus,
     host: Option<DesktopHost>,
     generation: u64,
+    recovery_attempted: bool,
 }
 
 #[derive(Default)]
@@ -59,12 +62,12 @@ pub struct DesktopDiagnostics {
 
 #[tauri::command]
 pub fn get_desktop_diagnostics(gate: State<'_, PreviewGate>) -> Result<DesktopDiagnostics, String> {
-    let preview = gate
+    let state = gate
         .0
         .try_lock()
-        .map_err(|_| "preview operation in progress".to_owned())?
-        .status
-        .clone();
+        .map_err(|_| "preview operation in progress".to_owned())?;
+    let preview = snapshot(&state);
+    drop(state);
     let (monitors, monitor_error) = match aether_windows::enumerate_monitors() {
         Ok(monitors) => (monitors, None),
         Err(error) => (Vec::new(), Some(error.to_string())),
@@ -95,6 +98,24 @@ fn raw_handle(window: &WebviewWindow) -> Option<isize> {
     window.hwnd().ok().map(|handle| handle.0 as isize)
 }
 
+fn snapshot(state: &PreviewState) -> PreviewStatus {
+    let mut status = state.status.clone();
+    status.native = state
+        .window
+        .as_ref()
+        .and_then(raw_handle)
+        .and_then(|handle| desktop_layer::inspect_preview(handle, state.host));
+    // Effective Desktop must reflect the current HWND, not a stale successful
+    // SetParent call. The worker will switch to a safe fallback if it is lost.
+    if status.effective == Some(PreviewMode::Desktop)
+        && !status.native.is_some_and(|native| native.attached)
+    {
+        status.effective = None;
+        status.fallback_reason = Some("attachmentLost".to_owned());
+    }
+    status
+}
+
 fn live_window(window: &WebviewWindow) -> bool {
     raw_handle(window).is_some_and(desktop_layer::is_owned_window)
 }
@@ -122,21 +143,24 @@ fn build_preview(app: &AppHandle, mode: PreviewMode) -> Result<WebviewWindow, St
         "desktop-preview-{}",
         NEXT_LABEL.fetch_add(1, Ordering::Relaxed)
     );
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("surface.html".into()))
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("surface.html".into()))
         .title("Aether Desktop Preview")
         .inner_size(PREVIEW_WIDTH, PREVIEW_HEIGHT)
         .resizable(false)
         .decorations(false)
         .shadow(false)
         .transparent(true)
-        .always_on_bottom(mode == PreviewMode::Bottom)
-        .always_on_top(mode == PreviewMode::AlwaysOnTop)
         .skip_taskbar(true)
         .focused(false)
         .focusable(false)
-        .visible(false)
-        .build()
-        .map_err(|error| error.to_string())?;
+        .visible(false);
+    // Do not send a false always-on-top setting after selecting bottom.
+    let builder = match mode {
+        PreviewMode::Bottom => builder.always_on_bottom(true),
+        PreviewMode::AlwaysOnTop => builder.always_on_top(true),
+        _ => builder,
+    };
+    let window = builder.build().map_err(|error| error.to_string())?;
     if let Err(error) = window
         .set_position(preview_position(monitor))
         .and_then(|()| window.set_ignore_cursor_events(true))
@@ -162,70 +186,236 @@ fn attach_on_gui(app: &AppHandle, window: &WebviewWindow, host: DesktopHost) -> 
     receiver.recv().map_err(|error| error.to_string())?
 }
 
+fn present_on_gui(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    mode: PreviewMode,
+) -> Result<(), String> {
+    let order = match mode {
+        PreviewMode::Desktop => PreviewOrder::Attached,
+        PreviewMode::Bottom => PreviewOrder::Bottom,
+        PreviewMode::Normal => PreviewOrder::Normal,
+        PreviewMode::AlwaysOnTop => PreviewOrder::Top,
+    };
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let window = window.clone();
+    app.run_on_main_thread(move || {
+        let result = raw_handle(&window)
+            .ok_or_else(|| "invalidWindow".to_owned())
+            .and_then(|handle| {
+                desktop_layer::present_preview(handle, order).map_err(str::to_owned)
+            });
+        let _ = sender.send(result);
+    })
+    .map_err(|error| error.to_string())?;
+    receiver.recv().map_err(|error| error.to_string())?
+}
+
+fn show_independent(
+    app: &AppHandle,
+    state: &mut PreviewState,
+    mode: PreviewMode,
+) -> Result<(), String> {
+    state.window = Some(build_preview(app, mode)?);
+    let window = state.window.as_ref().expect("preview exists");
+    let result = window
+        .show()
+        .map_err(|error| error.to_string())
+        .and_then(|()| present_on_gui(app, window, mode));
+    if let Err(error) = result {
+        remove_window(state)?;
+        return Err(error);
+    }
+    state.status.visible = true;
+    state.status.effective = Some(mode);
+    Ok(())
+}
+
+fn fallback(app: &AppHandle, state: &mut PreviewState, reason: String) -> Result<(), String> {
+    remove_window(state)?;
+    state.status.fallback_reason = Some(reason);
+    eprintln!("desktop preview fallback: {:?}", state.status.fallback_reason);
+    show_independent(app, state, PreviewMode::Bottom)
+}
+
 fn activate(app: &AppHandle, state: &mut PreviewState, mode: PreviewMode) -> Result<(), String> {
     remove_window(state)?;
     state.status.requested = Some(mode);
     state.status.fallback_reason = None;
     state.host = None;
 
-    let mut effective = mode;
-    let mut window = build_preview(app, mode)?;
-    if mode == PreviewMode::Desktop {
+    if mode != PreviewMode::Desktop {
+        show_independent(app, state, mode)?;
+    } else {
         state.host = desktop_layer::find_desktop_host();
-        let result = state
-            .host
-            .ok_or_else(|| "hostUnavailable".to_owned())
-            .and_then(|host| attach_on_gui(app, &window, host));
-        if let Err(reason) = result {
-            // A partially attached HWND is never reused as a top-level window.
+        if let Some(host) = state.host {
+            let window = build_preview(app, mode)?;
             state.window = Some(window);
-            remove_window(state)?;
-            state.status.fallback_reason = Some(reason);
-            effective = PreviewMode::Bottom;
-            window = build_preview(app, effective)?;
+            let window = state.window.as_ref().expect("preview exists");
+            // After reparenting, use only native presentation. Tauri's
+            // top-level show path can change styles/activation or Z-order.
+            let result = attach_on_gui(app, window, host)
+                .and_then(|()| present_on_gui(app, window, mode))
+                .and_then(|()| {
+                    let native = raw_handle(window)
+                        .and_then(|handle| desktop_layer::inspect_preview(handle, Some(host)));
+                    match native {
+                        Some(native)
+                            if native.attached && native.visible && !native.minimized =>
+                        {
+                            Ok(())
+                        }
+                        Some(native) if !native.attached => Err("attachmentLost".to_owned()),
+                        _ => Err("desktopNotVisible".to_owned()),
+                    }
+                });
+            match result {
+                Ok(()) => {
+                    state.status.visible = true;
+                    state.status.effective = Some(mode);
+                }
+                Err(reason) => fallback(app, state, reason)?,
+            }
+        } else {
+            fallback(app, state, "hostUnavailable".to_owned())?;
         }
     }
-    state.window = Some(window);
-    let show = state.window.as_ref().expect("preview exists").show();
-    if let Err(error) = show {
-        remove_window(state)?;
-        return Err(error.to_string());
-    }
-    state.status.visible = true;
-    state.status.effective = Some(effective);
+    eprintln!(
+        "preview activated: requested={mode:?}, effective={:?}, fallback={:?}",
+        state.status.effective, state.status.fallback_reason
+    );
     Ok(())
 }
 
-// The worker exists only while Desktop mode is requested. Retry after a
-// lost HWND or changed Explorer host, not continuously on an unchanged
-// incompatible host. Stop after a failed rebuild until the next manual retry.
-fn watch_desktop(app: AppHandle, generation: u64) {
+// Check only while a preview is enabled. Never activate or continuously
+// reorder healthy windows. Detect Win+D minimization separately from HWND loss.
+fn watch_preview(app: AppHandle, generation: u64) {
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_secs(1));
+            if is_shutting_down() {
+                break;
+            }
             let gate = app.state::<PreviewGate>();
             let Ok(mut state) = gate.0.try_lock() else {
                 continue;
             };
-            if state.generation != generation
-                || state.status.requested != Some(PreviewMode::Desktop)
+            if is_shutting_down() || state.generation != generation {
+                break;
+            }
+            let Some(mode) = state.status.requested else {
+                break;
+            };
+            let status = snapshot(&state);
+            let host_changed =
+                mode == PreviewMode::Desktop && desktop_layer::find_desktop_host() != state.host;
+            let lost = status.native.is_none();
+            let detached = state.status.effective == Some(PreviewMode::Desktop)
+                && !status.native.is_some_and(|native| native.attached);
+
+            // Do not recreate the WebView every second on a broken shell host.
+            // A successful initial attachment gets at most one automatic retry
+            // on host change; all further attempts require an explicit Apply.
+            if mode == PreviewMode::Desktop && (detached || host_changed || lost) {
+                let result = if host_changed
+                    && !state.recovery_attempted
+                    && state.status.effective == Some(PreviewMode::Desktop)
+                {
+                    state.recovery_attempted = true;
+                    activate(&app, &mut state, mode)
+                } else if state.status.effective == Some(PreviewMode::Bottom) && !lost {
+                    state.host = desktop_layer::find_desktop_host();
+                    continue;
+                } else {
+                    if state.status.effective == Some(PreviewMode::Bottom) {
+                        state.status.fallback_reason = Some("recoveryFailed".to_owned());
+                        break;
+                    }
+                    state.host = desktop_layer::find_desktop_host();
+                    fallback(&app, &mut state, "attachmentLost".to_owned())
+                };
+                if let Err(error) = result {
+                    state.status.fallback_reason = Some("recoveryFailed".to_owned());
+                    eprintln!("desktop preview recovery failed: {error}");
+                    break;
+                }
+                continue;
+            }
+            if lost {
+                if state.recovery_attempted {
+                    state.status.fallback_reason = Some("recoveryFailed".to_owned());
+                    break;
+                }
+                state.recovery_attempted = true;
+                if let Err(error) = activate(&app, &mut state, mode) {
+                    state.status.fallback_reason = Some("recoveryFailed".to_owned());
+                    eprintln!("preview recovery failed: {error}");
+                    break;
+                }
+                continue;
+            }
+            // IsWindowVisible also reflects the parent. Do not fight Explorer
+            // when it hides an attached parent, or show a cloaked virtual desktop.
+            if status
+                .native
+                .is_some_and(|native| native.minimized || !native.shown)
+                && let (Some(window), Some(effective)) = (&state.window, status.effective)
             {
-                break;
+                if effective == PreviewMode::Desktop {
+                    // Never repeatedly show a hidden child in Explorer.
+                    if let Err(error) = fallback(&app, &mut state, "desktopNotVisible".to_owned()) {
+                        eprintln!("desktop fallback failed: {error}");
+                        state.status.fallback_reason = Some("recoveryFailed".to_owned());
+                        break;
+                    }
+                } else if let Err(error) = present_on_gui(&app, window, effective) {
+                    eprintln!("preview restore failed: {error}");
+                    state.status.fallback_reason = Some("recoveryFailed".to_owned());
+                    break;
+                }
             }
-            let host = desktop_layer::find_desktop_host();
-            let needs_recovery = state.window.as_ref().is_none_or(|window| {
-                !live_window(window)
-                    || (state.status.effective == Some(PreviewMode::Desktop)
-                        && state.host.is_none_or(|previous| {
-                            raw_handle(window)
-                                .is_none_or(|handle| !desktop_layer::is_attached(handle, previous))
-                        }))
-            }) || host != state.host;
-            if needs_recovery && let Err(error) = activate(&app, &mut state, PreviewMode::Desktop) {
-                state.status.fallback_reason = Some("recoveryFailed".to_owned());
-                eprintln!("desktop preview recovery failed: {error}");
-                break;
+        }
+    });
+}
+
+pub fn is_shutting_down() -> bool {
+    SHUTTING_DOWN.load(Ordering::Acquire)
+}
+
+// Do not wait on the gate from a tray callback: the active worker may be
+// waiting for the GUI thread. Serialize destruction off the GUI thread.
+pub fn request_shutdown(app: AppHandle) {
+    if SHUTTING_DOWN.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(move || {
+        {
+            let gate = app.state::<PreviewGate>();
+            let mut state = gate.0.lock().unwrap_or_else(|error| error.into_inner());
+            state.generation = state.generation.wrapping_add(1);
+            if let Err(error) = remove_window(&mut state) {
+                eprintln!("preview shutdown failed: {error}");
             }
+            state.status = PreviewStatus::default();
+            state.host = None;
+        }
+        eprintln!("Aether shutdown: preview stopped");
+        // Explicitly remove the one registered tray icon, then destroy settings.
+        // Queue exit after destruction requests instead of exiting from the menu.
+        if let Err(error) = app.run_on_main_thread({
+            let app = app.clone();
+            move || {
+                drop(app.remove_tray_by_id("aether-tray"));
+                if let Some(window) = app.get_webview_window(crate::tray::SETTINGS_LABEL)
+                    && let Err(error) = window.destroy()
+                {
+                    eprintln!("settings shutdown failed: {error}");
+                }
+                app.exit(0);
+            }
+        }) {
+            eprintln!("shutdown dispatch failed: {error}");
+            app.exit(0);
         }
     });
 }
@@ -237,22 +427,27 @@ pub async fn set_preview_surface(
     enabled: bool,
     mode: PreviewMode,
 ) -> Result<PreviewStatus, String> {
+    if is_shutting_down() {
+        return Err("application is shutting down".to_owned());
+    }
     let mut state = gate
         .0
         .try_lock()
         .map_err(|_| "preview operation already in progress".to_owned())?;
+    if is_shutting_down() {
+        return Err("application is shutting down".to_owned());
+    }
     state.generation = state.generation.wrapping_add(1);
     if !enabled {
         remove_window(&mut state)?;
         state.status = PreviewStatus::default();
         state.host = None;
-        return Ok(state.status.clone());
+        return Ok(snapshot(&state));
     }
+    state.recovery_attempted = false;
     activate(&app, &mut state, mode)?;
-    if mode == PreviewMode::Desktop {
-        watch_desktop(app, state.generation);
-    }
-    Ok(state.status.clone())
+    watch_preview(app, state.generation);
+    Ok(snapshot(&state))
 }
 
 #[cfg(test)]

@@ -29,11 +29,20 @@ export interface MonitorInfo {
 
 export type PreviewMode = "desktop" | "bottom" | "normal" | "alwaysOnTop";
 
+export interface NativePreviewState {
+  visible: boolean;
+  minimized: boolean;
+  clickThrough: boolean;
+  attached: boolean;
+  shown: boolean;
+}
+
 export interface PreviewStatus {
   visible: boolean;
   requested: PreviewMode | null;
   effective: PreviewMode | null;
   fallbackReason: string | null;
+  native: NativePreviewState | null;
 }
 
 export interface DesktopDiagnostics {
