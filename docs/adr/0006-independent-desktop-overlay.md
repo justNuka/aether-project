@@ -11,3 +11,7 @@ This is deliberately not a true shell child layer. Attachment must read No; Win+
 ## Follow-up experiment: adaptive Z-order
 
 Windows testing reported unchanged visible=true, minimized=false and shown=true through both Win+D transitions, while shell foreground detection correctly changed false → true → false. Actual rendering remained unreliable. Always sending HWND_BOTTOM cannot promote a preview over a desktop layer raised by Explorer. Temporarily use HWND_TOPMOST while the recognized shell desktop is foreground, then HWND_BOTTOM on application focus. No shell parenting or third-party window mutation. Check the native topmost style at 250 ms intervals only while Desktop is active, and re-evaluate shell focus on the GUI thread before applying the order. This is an experimental global focus heuristic, not a per-monitor shell layer; overlap for a short interval and DWM occlusion/cloaking remain possible. Other preview modes are unchanged. Validate real Windows behavior before declaring Win+D support.
+
+## Acceptance of the prototype
+
+After removing the competing permanent Tao bottom flag from Desktop mode, the tester confirmed the native topmost style follows desktop focus and the preview remains visible after the Win+D transition. All eight targeted checks passed. A short visual disappearance remains during the transition. Retain the independent adaptive overlay for the widget-engine prototype; revisit event-driven foreground notification and seamless composition separately. This does not establish universal Windows compatibility.
