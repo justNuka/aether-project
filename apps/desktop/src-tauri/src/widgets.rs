@@ -21,8 +21,8 @@ use tauri::{
 use crate::{
     desktop::{self, PreviewMode},
     widget_model::{
-        MAX_FILE_BYTES, MAX_WIDGETS, Placement, SurfaceMember, SurfacePlan, WidgetKind, WidgetLayout, place,
-        plan_surfaces,
+        MAX_FILE_BYTES, MAX_WIDGETS, Placement, SurfaceMember, SurfacePlan, WidgetKind,
+        WidgetLayout, place, plan_surfaces,
     },
 };
 

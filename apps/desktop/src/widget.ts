@@ -35,7 +35,7 @@ window.__AETHER_METRICS__ = ({ ids, sample }) => {
 
 type ClockUpdate = (now: Date) => void;
 const clocks = new Map<number, ClockUpdate[]>();
-const clockTimers: number[] = [];
+const clockTimers = new Map<number, number>();
 
 function startClocks() {
   for (const [interval, updates] of clocks) {
@@ -43,7 +43,7 @@ function startClocks() {
       const now = new Date();
       for (const update of updates) update(now);
       const timer = window.setTimeout(tick, interval - (Date.now() % interval) + 20);
-      clockTimers[interval === 1000 ? 0 : 1] = timer;
+      clockTimers.set(interval, timer);
     };
     tick();
   }
@@ -201,7 +201,8 @@ if (surface && template && surface.width > 0 && surface.height > 0) {
 
 startClocks();
 window.addEventListener("pagehide", () => {
-  for (const timer of clockTimers) window.clearTimeout(timer);
+  for (const timer of clockTimers.values()) window.clearTimeout(timer);
+  clockTimers.clear();
   clocks.clear();
   receivers.clear();
 }, { once: true });

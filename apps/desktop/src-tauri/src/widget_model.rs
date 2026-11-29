@@ -195,7 +195,8 @@ impl SurfacePlan {
         // Avoid turning sparse widgets into an enormous transparent texture.
         if width > MAX_SURFACE_EDGE
             || height > MAX_SURFACE_EDGE
-            || width * height > MAX_SURFACE_PIXELS {
+            || width * height > MAX_SURFACE_PIXELS
+        {
             return false;
         }
         self.bounds.x = left as i32;
