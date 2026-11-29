@@ -137,8 +137,30 @@ export function DesktopDiagnostics({ t, connected }: Props) {
             {t.applyMode}
           </Button>
         </div>
+        <p className="mt-3 text-sm text-muted-foreground">{t.settingsInputHelp}</p>
+        {data?.preview.requested && (
+          <p className="mt-3 text-sm">{t.requestedMode}: {t[data.preview.requested]}</p>
+        )}
         {data?.preview.effective && (
           <p className="mt-3 text-sm">{t.effectiveMode}: {t[data.preview.effective]}</p>
+        )}
+        {data?.preview.native && (
+          <section className="mt-4 rounded-xl border border-border p-3">
+            <h3 className="text-sm font-medium">{t.nativeSnapshot}</h3>
+            <dl className="mt-2 grid grid-cols-2 gap-3">
+              {([
+                [t.nativeVisible, data.preview.native.visible],
+                [t.nativeMinimized, data.preview.native.minimized],
+                [t.nativeAttached, data.preview.native.attached],
+                [t.nativeClickThrough, data.preview.native.clickThrough],
+              ] as const).map(([label, value]) => (
+                <div key={String(label)}>
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="text-sm">{value ? t.yes : t.no}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
         )}
         {data?.preview.fallbackReason && (
           <p role="status" className="mt-2 text-sm text-muted-foreground">

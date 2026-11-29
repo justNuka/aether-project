@@ -10,12 +10,11 @@ use windows_sys::Win32::{
         HiDpi::{AreDpiAwarenessContextsEqual, GetWindowDpiAwarenessContext},
         WindowsAndMessaging::{
             EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClientRect,
-            GetParent,
-            GetShellWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_BOTTOM,
-            HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, SW_SHOWNOACTIVATE,
-            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent,
-            SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_CHILD, WS_EX_TRANSPARENT, WS_POPUP,
-            WS_VISIBLE,
+            GetParent, GetShellWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+            HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible,
+            SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_CHILD,
+            WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
         },
     },
 };
@@ -214,7 +213,8 @@ pub fn inspect_preview(handle: isize, host: Option<DesktopHost>) -> Option<Nativ
         Some(NativePreviewState {
             visible: IsWindowVisible(hwnd) != 0,
             minimized: IsIconic(hwnd) != 0,
-            click_through: GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT as isize != 0,
+            click_through: GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT as isize
+                != 0,
             attached: host.is_some_and(|host| is_attached(handle, host)),
             shown: GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE as isize != 0,
         })

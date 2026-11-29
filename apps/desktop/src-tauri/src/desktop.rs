@@ -177,11 +177,7 @@ fn attach_on_gui(app: &AppHandle, window: &WebviewWindow, host: DesktopHost) -> 
     receiver.recv().map_err(|error| error.to_string())?
 }
 
-fn present_on_gui(
-    app: &AppHandle,
-    window: &WebviewWindow,
-    mode: PreviewMode,
-) -> Result<(), String> {
+fn present_on_gui(app: &AppHandle, window: &WebviewWindow, mode: PreviewMode) -> Result<(), String> {
     let order = match mode {
         PreviewMode::Desktop => PreviewOrder::Attached,
         PreviewMode::Bottom => PreviewOrder::Bottom,
@@ -279,12 +275,11 @@ fn watch_preview(app: AppHandle, generation: u64) {
             // when it hides an attached parent, or show a cloaked virtual desktop.
             if status.native.is_some_and(|native| native.minimized || !native.shown)
                 && let (Some(window), Some(effective)) = (&state.window, status.effective)
+                && let Err(error) = present_on_gui(&app, window, effective)
             {
-                if let Err(error) = present_on_gui(&app, window, effective) {
-                    eprintln!("preview restore failed: {error}");
-                    state.status.fallback_reason = Some("recoveryFailed".to_owned());
-                    break;
-                }
+                eprintln!("preview restore failed: {error}");
+                state.status.fallback_reason = Some("recoveryFailed".to_owned());
+                break;
             }
         }
     });
@@ -317,7 +312,7 @@ pub fn request_shutdown(app: AppHandle) {
         if let Err(error) = app.run_on_main_thread({
             let app = app.clone();
             move || {
-                drop(app.remove_tray_by_id(&"aether-tray"));
+                drop(app.remove_tray_by_id("aether-tray"));
                 if let Some(window) = app.get_webview_window(crate::tray::SETTINGS_LABEL)
                     && let Err(error) = window.destroy()
                 {
