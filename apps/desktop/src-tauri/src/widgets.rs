@@ -265,6 +265,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             }
             let foreground = desktop_layer::desktop_is_foreground();
             let mut failed = Vec::new();
+            let state = &mut *state;
             let errors = &state.errors;
             for (id, running) in &mut state.running {
                 if errors.contains_key(id) {
