@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod benchmark;
 mod desktop;
 mod settings;
 mod tray;
@@ -15,6 +16,7 @@ fn get_foundation_status() -> FoundationStatus {
 }
 
 fn main() {
+    benchmark::mark_start();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             settings::show(app);
@@ -24,6 +26,7 @@ fn main() {
         .setup(|app| {
             tray::setup(app.handle())?;
             widgets::restore_at_startup(app.handle().clone());
+            benchmark::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

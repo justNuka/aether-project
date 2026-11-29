@@ -10,6 +10,7 @@ use std::{
 use aether_windows::{
     MonitorInfo,
     desktop_layer::{self, NativePreviewState, PreviewOrder},
+    focus::FocusWake,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -244,7 +245,11 @@ pub(crate) fn should_restore(native: NativePreviewState, desktop_foreground: Opt
 // Other modes retain their existing recovery cadence.
 fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
     std::thread::spawn(move || {
-        let interval = if requested == PreviewMode::Desktop {
+        let focus = FocusWake::new(requested == PreviewMode::Desktop);
+        if requested == PreviewMode::Desktop {
+            eprintln!("preview foreground events active: {}", focus.active());
+        }
+        let mut interval = if requested == PreviewMode::Desktop && !focus.active() {
             Duration::from_millis(250)
         } else {
             Duration::from_secs(1)
@@ -253,12 +258,13 @@ fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
         let mut last_foreground = None;
         let mut order_attempts = 0;
         loop {
-            std::thread::sleep(interval);
+            focus.wait(interval);
             if is_shutting_down() {
                 break;
             }
             let gate = app.state::<PreviewGate>();
             let Ok(mut state) = gate.0.try_lock() else {
+                interval = Duration::from_millis(250);
                 continue;
             };
             if is_shutting_down() || state.generation != generation {
@@ -266,6 +272,11 @@ fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
             }
             let Some(mode) = state.status.requested else {
                 break;
+            };
+            interval = if requested == PreviewMode::Desktop && !focus.active() {
+                Duration::from_millis(250)
+            } else {
+                Duration::from_secs(1)
             };
             let status = snapshot(&state);
             let desktop_foreground = status.desktop_foreground;
@@ -326,6 +337,7 @@ fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
                     continue;
                 }
                 order_attempts += 1;
+                interval = Duration::from_millis(250);
             }
             if let (Some(window), Some(effective)) = (&state.window, status.effective)
                 && let Err(error) = present_on_gui(&app, window, effective)
@@ -362,6 +374,7 @@ pub fn request_shutdown(app: AppHandle) {
             state.status = PreviewStatus::default();
         }
         crate::widgets::shutdown(&app);
+        crate::benchmark::cleanup(&app);
         eprintln!("Aether shutdown: previews and widgets stopped");
         // Explicitly remove the one registered tray icon, then destroy settings.
         // Queue exit after destruction requests instead of exiting from the menu.
