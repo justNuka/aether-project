@@ -1,6 +1,6 @@
 # ADR 0005 — Experimental desktop hosting
 
-Status: Proposed; Windows compatibility validation pending.
+Status: Superseded by ADR 0006. The Windows acceptance test showed an invisible preview despite successful native attachment, with and without Wallpaper Engine.
 
 ## Context
 

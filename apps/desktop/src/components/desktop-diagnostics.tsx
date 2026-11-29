@@ -138,6 +138,7 @@ export function DesktopDiagnostics({ t, connected }: Props) {
           </Button>
         </div>
         <p className="mt-3 text-sm text-muted-foreground">{t.settingsInputHelp}</p>
+        {mode === "desktop" && <p className="mt-2 text-sm text-muted-foreground">{t.overlayHelp}</p>}
         {data?.preview.requested && (
           <p className="mt-3 text-sm">{t.requestedMode}: {t[data.preview.requested]}</p>
         )}
@@ -160,6 +161,11 @@ export function DesktopDiagnostics({ t, connected }: Props) {
                 </div>
               ))}
             </dl>
+            {data.preview.desktopForeground !== null && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                {t.desktopForeground}: {data.preview.desktopForeground ? t.yes : t.no}
+              </p>
+            )}
           </section>
         )}
         {data?.preview.fallbackReason && (
