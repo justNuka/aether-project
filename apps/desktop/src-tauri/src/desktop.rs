@@ -105,8 +105,8 @@ fn snapshot(state: &PreviewState) -> PreviewStatus {
         .as_ref()
         .and_then(raw_handle)
         .and_then(desktop_layer::inspect_preview);
-    status.desktop_foreground = (status.requested == Some(PreviewMode::Desktop))
-        .then(desktop_layer::desktop_is_foreground);
+    status.desktop_foreground =
+        (status.requested == Some(PreviewMode::Desktop)).then(desktop_layer::desktop_is_foreground);
     status
 }
 
@@ -232,6 +232,7 @@ fn should_restore(native: NativePreviewState, desktop_entered: bool) -> bool {
 fn watch_preview(app: AppHandle, generation: u64) {
     std::thread::spawn(move || {
         let mut was_desktop_foreground = false;
+        let mut last_observation = None;
         loop {
             std::thread::sleep(Duration::from_secs(1));
             if is_shutting_down() {
@@ -265,6 +266,21 @@ fn watch_preview(app: AppHandle, generation: u64) {
                 }
                 continue;
             };
+
+            if mode == PreviewMode::Desktop {
+                let observation = (
+                    desktop_foreground,
+                    native.visible,
+                    native.minimized,
+                    native.shown,
+                );
+                if last_observation != Some(observation) {
+                    eprintln!(
+                        "desktop state (foreground, visible, minimized, shown): {observation:?}"
+                    );
+                    last_observation = Some(observation);
+                }
+            }
 
             if should_restore(native, desktop_entered)
                 && let (Some(window), Some(effective)) = (&state.window, status.effective)
