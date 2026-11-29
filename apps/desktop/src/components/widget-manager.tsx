@@ -6,7 +6,7 @@ import {
   getWidgets, saveWidgets, editWidgets, widgetColors, widgetKinds, metricStyles,
   type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetKind, type WidgetLayout, type WidgetSnapshot,
 } from "@/lib/native";
-import { createWidget, fitWidget, maxWidgets, nextWidgetId } from "@/lib/widget-layout";
+import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor } from "@/lib/widget-layout";
 
 interface Props {
   locale: "en" | "fr";
@@ -19,70 +19,112 @@ const colors = { violet: "#7560aa", blue: "#3a80ad", green: "#31805a", neutral: 
 const inputClass = "min-w-0 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm";
 
 interface Drag {
-  id: number;
   pointer: number;
   startX: number;
   startY: number;
-  scale: number;
+  scaleX: number;
+  scaleY: number;
   original: WidgetConfig;
+  monitor: MonitorInfo;
   resize: boolean;
 }
 
-function LayoutEditor({ widget, monitor, t, onChange }: {
-  widget: WidgetConfig;
-  monitor: MonitorInfo;
+function LayoutEditor({ widgets, monitors, selected, t, onSelect, onChange }: {
+  widgets: WidgetConfig[];
+  monitors: MonitorInfo[];
+  selected: number | undefined;
   t: Props["t"];
+  onSelect: (id: number) => void;
   onChange: (next: WidgetConfig) => void;
 }) {
-  const canvas = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
-  const area = monitor.workArea;
-  const fitted = fitWidget(widget, monitor);
-  function start(event: PointerEvent<HTMLElement>, resize: boolean) {
-    if (event.button !== 0 || !canvas.current) return;
+  const bounds = overviewBounds(monitors);
+  if (!bounds) return null;
+  const percent = (value: number, total: number) => `${100 * value / Math.max(1, total)}%`;
+
+  function start(event: PointerEvent<HTMLElement>, widget: WidgetConfig, monitor: MonitorInfo, resize: boolean) {
+    if (event.button !== 0) return;
+    const canvas = event.currentTarget.closest("[data-monitor-canvas]");
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width / Math.max(1, monitor.workArea.width);
+    const scaleY = rect.height / Math.max(1, monitor.workArea.height);
+    if (scaleX <= 0 || scaleY <= 0) return;
     event.stopPropagation();
     event.preventDefault();
-    const scale = canvas.current.getBoundingClientRect().width / Math.max(1, area.width);
-    if (scale <= 0) return;
+    onSelect(widget.id);
     drag.current = {
-      id: widget.id, pointer: event.pointerId, startX: event.clientX, startY: event.clientY,
-      scale, original: fitted, resize,
+      pointer: event.pointerId, startX: event.clientX, startY: event.clientY,
+      scaleX, scaleY, original: fitWidget(widget, monitor), monitor, resize,
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    // Capture on the widget, not the handle, so move/up events have a stable target.
+    const target = event.currentTarget.closest<HTMLElement>("[data-widget-tile]");
+    target?.setPointerCapture(event.pointerId);
   }
   function move(event: PointerEvent<HTMLElement>) {
     const current = drag.current;
-    if (!current || current.pointer !== event.pointerId || current.id !== widget.id) return;
-    const dx = (event.clientX - current.startX) / current.scale;
-    const dy = (event.clientY - current.startY) / current.scale;
+    if (!current || current.pointer !== event.pointerId) return;
+    const dx = (event.clientX - current.startX) / current.scaleX;
+    const dy = (event.clientY - current.startY) / current.scaleY;
     const original = current.original;
     onChange(fitWidget(current.resize
       ? { ...original, width: original.width + dx, height: original.height + dy }
-      : { ...original, x: original.x + dx, y: original.y + dy }, monitor));
+      : { ...original, x: original.x + dx, y: original.y + dy }, current.monitor));
   }
   function end() { drag.current = null; }
-  const percent = (value: number, total: number) => `${100 * value / Math.max(1, total)}%`;
+
   return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-semibold">{t.layoutEditor}</h3>
-      <p className="text-xs text-muted-foreground">{t.layoutHelp}</p>
-      <div ref={canvas} className="relative overflow-hidden rounded-xl border border-border bg-[#202338]"
-        style={{ aspectRatio: `${Math.max(1, area.width)} / ${Math.max(1, area.height)}` }}>
-        <span className="absolute left-3 top-3 text-xs text-white/60">{monitor.device} · {area.width} × {area.height}</span>
-        <div className="absolute flex cursor-move touch-none select-none items-center justify-center rounded-md border border-white/40 text-white"
-          style={{ left: percent(fitted.x, area.width), top: percent(fitted.y, area.height),
-            width: percent(fitted.width, area.width), height: percent(fitted.height, area.height),
-            backgroundColor: colors[widget.color], opacity: widget.opacity / 100 }}
-          title={t.widgetDrag}
-          onPointerDown={(event) => start(event, false)}
-          onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
-          <span className="pointer-events-none overflow-hidden text-ellipsis whitespace-nowrap text-[clamp(8px,1.7vw,18px)] font-semibold">
-            {widget.kind === "clock" ? (widget.hour24 ? "23:42" : "11:42") + (widget.seconds ? ":08" : "") + (!widget.hour24 ? " PM" : "") : t[widget.kind]}
-          </span>
-          <span title={t.widgetResize} className="absolute bottom-0 right-0 size-4 cursor-nwse-resize touch-none rounded-tl border-l border-t border-white/80 bg-white/30"
-            onPointerDown={(event) => start(event, true)} />
+    <div className="space-y-3 rounded-xl border border-border p-4">
+      <div>
+        <h3 className="text-sm font-semibold">{t.layoutEditor}</h3>
+        <p className="mt-1 text-xs text-muted-foreground">{t.layoutHelp}</p>
+      </div>
+      <div className="overflow-x-auto rounded-lg bg-muted/40 p-2">
+        <div className="relative min-w-[520px]" style={{ aspectRatio: `${bounds.width} / ${bounds.height}` }}>
+          {monitors.map((monitor) => {
+            const screen = monitor.bounds;
+            const area = monitor.workArea;
+            return (
+              <div key={monitor.device} className="absolute overflow-hidden border border-white/40 bg-[#15192b]"
+                style={{ left: percent(screen.x - bounds.x, bounds.width), top: percent(screen.y - bounds.y, bounds.height),
+                  width: percent(screen.width, bounds.width), height: percent(screen.height, bounds.height) }}>
+                <div data-monitor-canvas className="absolute overflow-hidden bg-[#252b40]"
+                  style={{ left: percent(area.x - screen.x, screen.width), top: percent(area.y - screen.y, screen.height),
+                    width: percent(area.width, screen.width), height: percent(area.height, screen.height) }}>
+                  <span className="pointer-events-none absolute bottom-1 left-1 max-w-full truncate text-[10px] text-white/70">
+                    {monitor.device}{monitor.primary ? ` · ${t.primary}` : ""} · {screen.width} × {screen.height}
+                  </span>
+                  {widgets.filter((item) => resolveWidgetMonitor(item, monitors)?.device === monitor.device).map((widget) => {
+                    const fitted = fitWidget(widget, monitor);
+                    const active = selected === widget.id;
+                    const label = `${t[widget.kind]} #${widget.id}`;
+                    const sample = widget.kind === "clock"
+                      ? (widget.hour24 ? "23:42" : "11:42") + (widget.seconds ? ":08" : "") + (!widget.hour24 ? " PM" : "")
+                      : widget.kind === "cpu" ? "24%" : "41%";
+                    return (
+                      <div key={widget.id} data-widget-tile role="button" tabIndex={0} aria-pressed={active}
+                        aria-label={label} title={`${label} · ${t.widgetDrag}`}
+                        className={`absolute flex cursor-move touch-none select-none flex-col items-center justify-center overflow-hidden rounded border text-white focus-visible:outline-2 focus-visible:outline-white ${active ? "z-10 border-white ring-2 ring-primary" : "border-white/40"} ${widget.enabled ? "" : "border-dashed"}`}
+                        style={{ left: percent(fitted.x, area.width), top: percent(fitted.y, area.height),
+                          width: percent(Math.min(fitted.width, area.width), area.width), height: percent(Math.min(fitted.height, area.height), area.height),
+                          backgroundColor: colors[widget.color], opacity: widget.enabled ? Math.max(0.55, widget.opacity / 100) : 0.35 }}
+                        onPointerDown={(event) => start(event, widget, monitor, false)}
+                        onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
+                        onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(widget.id); } }}>
+                        <span className="pointer-events-none max-w-full truncate px-1 text-[9px] font-medium">{label}</span>
+                        <span className="pointer-events-none max-w-full truncate px-1 text-xs font-semibold">{sample}</span>
+                        {active && <span title={t.widgetResize} className="absolute bottom-0 right-0 size-3 cursor-nwse-resize touch-none rounded-tl border-l border-t border-white bg-white/40"
+                          onPointerDown={(event) => start(event, widget, monitor, true)} />}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
+      <p className="text-xs text-muted-foreground">{t.layoutOverviewHelp}</p>
     </div>
   );
 }
@@ -110,7 +152,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const monitors = snapshot?.monitors ?? [];
   const primary = monitors.find((monitor) => monitor.primary) ?? monitors[0];
   const widget = widgets.find((item) => item.id === selected) ?? widgets[0];
-  const monitor = monitors.find((item) => item.device === widget?.monitor) ?? primary;
+  const monitor = widget ? resolveWidgetMonitor(widget, monitors) : primary;
   const dirty = layout !== null && JSON.stringify(layout) !== JSON.stringify(snapshot?.layout);
   const editing = snapshot?.editing ?? false;
   useEffect(() => {
@@ -198,6 +240,9 @@ export function WidgetManager({ locale, t, connected }: Props) {
         </div>
       )}
       {error && <p role="alert" className="mt-3 break-words text-sm">{t.widgetError} ({error})</p>}
+      {snapshot?.runtime.filter((item) => item.warning === "promotionDeferred").map((item) => (
+        <p key={item.id} role="status" className="mt-2 text-xs text-muted-foreground">#{item.id} · {t.widgetPromotionDeferred}</p>
+      ))}
       {snapshot?.runtime.filter((item) => item.error).map((item) => (
         <p key={item.id} role="alert" className="mt-2 break-words text-xs">#{item.id} · {t.widgetRuntimeError}: {item.error}</p>
       ))}
@@ -234,6 +279,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
                 </div>
               )}
             </div>
+            {monitors.length > 0 && <LayoutEditor widgets={widgets} monitors={monitors} selected={widget?.id} t={t} onSelect={setSelected} onChange={change} />}
             {widget && (
               <div className="space-y-4 rounded-xl border border-border p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -269,7 +315,6 @@ export function WidgetManager({ locale, t, connected }: Props) {
                     </select>
                   </label>
                 </div>
-                {monitor && <LayoutEditor key={widget.id} widget={widget} monitor={monitor} t={t} onChange={change} />}
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {([["x", t.widgetX], ["y", t.widgetY], ["width", t.width], ["height", t.height]] as const).map(([key, label]) => (
                     <label key={key} className="space-y-1 text-xs">{label}
@@ -289,7 +334,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
                       {widgetColors.map((color) => <option key={color} value={color}>{t[color]}</option>)}
                     </select>
                   </label>
-                  <label className="space-y-1 text-xs">{t.clockLocale}
+                  <label className="space-y-1 text-xs">{t.widgetLocale}
                     <select className={inputClass} value={widget.locale} onChange={(e) => change({ ...widget, locale: e.target.value as WidgetConfig["locale"] })}>
                       <option value="fr">Français</option><option value="en">English</option>
                     </select>

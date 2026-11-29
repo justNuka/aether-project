@@ -106,6 +106,7 @@ export interface WidgetRuntime {
   id: number;
   placement: WidgetPlacement | null;
   error: string | null;
+  warning: "promotionDeferred" | null;
 }
 
 export interface WidgetSnapshot {

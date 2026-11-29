@@ -29,10 +29,49 @@ struct RunningWidget {
     config: WidgetConfig,
     placement: Placement,
     window: WebviewWindow,
-    attempts: u8,
+    recovery: RecoveryBudget,
     last_foreground: Option<bool>,
     last_metric: Option<Instant>,
     editing: bool,
+}
+
+const PROMOTION_RETRY_DELAY: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Default)]
+struct RecoveryBudget {
+    attempts: u8,
+    promotion_retry_at: Option<Instant>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RecoveryAction {
+    Present,
+    Defer,
+    Wait,
+    Fail,
+}
+
+impl RecoveryBudget {
+    fn next(&mut self, promotion: bool, now: Instant) -> RecoveryAction {
+        if self.attempts < 3 {
+            self.attempts += 1;
+            return RecoveryAction::Present;
+        }
+        if !promotion {
+            return RecoveryAction::Fail;
+        }
+        match self.promotion_retry_at {
+            None => {
+                self.promotion_retry_at = Some(now + PROMOTION_RETRY_DELAY);
+                RecoveryAction::Defer
+            }
+            Some(retry_at) if now >= retry_at => {
+                self.promotion_retry_at = Some(now + PROMOTION_RETRY_DELAY);
+                RecoveryAction::Present
+            }
+            Some(_) => RecoveryAction::Wait,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -54,6 +93,7 @@ pub struct WidgetRuntime {
     id: u32,
     placement: Option<Placement>,
     error: Option<String>,
+    warning: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -203,7 +243,7 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
                 && desktop::raw_handle(&running.window).is_some_and(desktop_layer::is_owned_window)
         });
         if unchanged {
-            running.attempts = 0;
+            running.recovery = RecoveryBudget::default();
             return true;
         }
         if let Err(error) = destroy_widget(running) {
@@ -228,7 +268,7 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
                         config,
                         placement,
                         window,
-                        attempts: 0,
+                        recovery: RecoveryBudget::default(),
                         last_foreground: None,
                         last_metric: None,
                         editing,
@@ -258,6 +298,10 @@ fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
             id,
             placement: state.running.get(&id).map(|item| item.placement.clone()),
             error: state.errors.get(&id).cloned(),
+            warning: state
+                .running
+                .get(&id)
+                .and_then(|item| item.recovery.promotion_retry_at.map(|_| "promotionDeferred")),
         })
         .collect();
     WidgetSnapshot {
@@ -320,7 +364,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                     (running.config.mode == PreviewMode::Desktop).then_some(foreground);
                 if running.last_foreground != desktop_foreground {
                     running.last_foreground = desktop_foreground;
-                    running.attempts = 0;
+                    running.recovery = RecoveryBudget::default();
                 }
                 if let Some(sample) = sample
                     && running.config.kind != WidgetKind::Clock
@@ -332,24 +376,46 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                     running.last_metric = Some(now);
                     if let Ok(json) = serde_json::to_string(&sample) {
                         // Numeric-only payload into the local bundled renderer.
-                        let _ = running.window.eval(format!(
-                            "window.__AETHER_METRICS__?.({json});"
-                        ));
+                        let _ = running
+                            .window
+                            .eval(format!("window.__AETHER_METRICS__?.({json});"));
                     }
                 }
                 if running.editing || !desktop::should_restore(native, desktop_foreground) {
-                    running.attempts = 0;
+                    if running.recovery.promotion_retry_at.is_some() {
+                        eprintln!("widget {id}: desktop promotion recovered");
+                    }
+                    running.recovery = RecoveryBudget::default();
                     continue;
                 }
-                if running.attempts >= 3 {
-                    failed.push((*id, "widget recovery rejected".to_owned()));
-                    continue;
+                // A refused promotion is not a lost window. Keep its renderer
+                // and metrics alive; retry at a low rate while desktop is focused.
+                // A refused demotion or failed visibility recovery stays fail-closed.
+                let promotion = desktop_foreground == Some(true)
+                    && native.visible
+                    && native.shown
+                    && !native.minimized
+                    && !native.topmost;
+                match running.recovery.next(promotion, now) {
+                    RecoveryAction::Defer => {
+                        eprintln!("widget {id}: desktop promotion deferred");
+                        continue;
+                    }
+                    RecoveryAction::Wait => continue,
+                    RecoveryAction::Fail => {
+                        failed.push((*id, "widget recovery rejected".to_owned()));
+                        continue;
+                    }
+                    RecoveryAction::Present => {}
                 }
-                running.attempts += 1;
                 if let Err(error) =
                     desktop::present_on_gui(&app, &running.window, running.config.mode)
                 {
-                    failed.push((*id, error));
+                    if promotion {
+                        eprintln!("widget {id}: desktop promotion failed: {error}");
+                    } else {
+                        failed.push((*id, error));
+                    }
                 }
             }
             for (id, error) in failed {
@@ -458,9 +524,10 @@ pub fn drag_widget(
     let state = gate.0.try_lock().map_err(|_| "widget engine busy")?;
     if desktop::is_shutting_down()
         || !state.editing
-        || !state.running.values().any(|running| {
-            running.editing && running.window.label() == window.label()
-        })
+        || !state
+            .running
+            .values()
+            .any(|running| running.editing && running.window.label() == window.label())
     {
         return Err("no active widget edit window".into());
     }
@@ -490,7 +557,10 @@ fn edited_layout(
             .window
             .outer_position()
             .map_err(|error| error.to_string())?;
-        let size = running.window.inner_size().map_err(|error| error.to_string())?;
+        let size = running
+            .window
+            .inner_size()
+            .map_err(|error| error.to_string())?;
         if position.x == running.placement.x
             && position.y == running.placement.y
             && size.width == running.placement.width
@@ -609,6 +679,36 @@ pub fn shutdown(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_promotion_is_deferred_and_retried_without_destroying_widget() {
+        let now = Instant::now();
+        let mut budget = RecoveryBudget::default();
+        for _ in 0..3 {
+            assert_eq!(budget.next(true, now), RecoveryAction::Present);
+        }
+        assert_eq!(budget.next(true, now), RecoveryAction::Defer);
+        assert_eq!(budget.next(true, now), RecoveryAction::Wait);
+        assert_eq!(
+            budget.next(true, now + PROMOTION_RETRY_DELAY),
+            RecoveryAction::Present
+        );
+        assert_eq!(
+            budget.next(true, now + PROMOTION_RETRY_DELAY),
+            RecoveryAction::Wait
+        );
+        assert_eq!(budget.next(false, now), RecoveryAction::Fail);
+    }
+
+    #[test]
+    fn rejected_demotion_remains_fail_closed() {
+        let mut budget = RecoveryBudget::default();
+        let now = Instant::now();
+        for _ in 0..3 {
+            assert_eq!(budget.next(false, now), RecoveryAction::Present);
+        }
+        assert_eq!(budget.next(false, now), RecoveryAction::Fail);
+    }
 
     #[test]
     fn layout_persistence_replaces_and_preserves_invalid_data() {
