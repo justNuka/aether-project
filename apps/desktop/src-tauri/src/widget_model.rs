@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use aether_windows::MonitorInfo;
+use aether_windows::{MonitorInfo, io_metrics::{valid_interface_id, valid_volume}};
 use serde::{Deserialize, Serialize};
 
 use crate::desktop::PreviewMode;
@@ -18,6 +18,8 @@ pub enum WidgetKind {
     Ram,
     Gpu,
     Temperature,
+    Network,
+    Storage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +61,20 @@ impl TemperatureSource {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StorageView {
+    #[default]
+    Capacity,
+    Activity,
+}
+
+impl StorageView {
+    fn is_default(&self) -> bool {
+        *self == Self::Capacity
+    }
+}
+
 fn default_refresh() -> u8 {
     1
 }
@@ -89,6 +105,12 @@ pub struct WidgetConfig {
     pub metric_style: MetricStyle,
     #[serde(default, skip_serializing_if = "TemperatureSource::is_default")]
     pub temperature_source: TemperatureSource,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub network_interface: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_volume: Option<String>,
+    #[serde(default, skip_serializing_if = "StorageView::is_default")]
+    pub storage_view: StorageView,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +150,8 @@ impl WidgetLayout {
                 || !(80..=900).contains(&widget.height)
                 || !(20..=100).contains(&widget.opacity)
                 || !matches!(widget.refresh_seconds, 1 | 2 | 5)
+                || !valid_interface_id(&widget.network_interface)
+                || widget.storage_volume.as_deref().is_some_and(|volume| !valid_volume(volume))
             {
                 return Err(format!("invalid widget configuration: {}", widget.id));
             }
@@ -328,6 +352,9 @@ mod tests {
             refresh_seconds: 1,
             metric_style: MetricStyle::Graph,
             temperature_source: TemperatureSource::Gpu,
+            network_interface: String::new(),
+            storage_volume: None,
+            storage_view: StorageView::Capacity,
         }
     }
 
@@ -570,6 +597,30 @@ mod tests {
             serde_json::from_value::<WidgetConfig>(thermal).unwrap(),
             widget
         );
+    }
+
+    #[test]
+    fn io_widget_selection_is_validated_and_round_trips() {
+        let mut network = clock();
+        network.kind = WidgetKind::Network;
+        network.network_interface = "0123456789abcdef0123456789abcdef".into();
+        let mut storage = clock();
+        storage.id = 2;
+        storage.kind = WidgetKind::Storage;
+        storage.storage_volume = Some("D:".into());
+        storage.storage_view = StorageView::Activity;
+        let mut layout = WidgetLayout {
+            widgets: vec![network, storage],
+            ..WidgetLayout::default()
+        };
+        assert!(layout.validate().is_ok());
+        let json = serde_json::to_vec(&layout).unwrap();
+        assert_eq!(serde_json::from_slice::<WidgetLayout>(&json).unwrap(), layout);
+        layout.widgets[1].storage_volume = Some("C:/Windows".into());
+        assert!(layout.validate().is_err());
+        layout.widgets[1].storage_volume = None;
+        layout.widgets[0].network_interface = "not-an-interface".into();
+        assert!(layout.validate().is_err());
     }
 
     #[test]

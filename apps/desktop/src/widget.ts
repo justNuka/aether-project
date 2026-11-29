@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { WidgetConfig } from "./lib/native";
 import "./widget.css";
 
-type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "x" | "y" | "width" | "height">;
+type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "storageView" | "storageVolume" | "x" | "y" | "width" | "height">;
 
 interface Surface {
   width: number;
@@ -24,9 +24,30 @@ interface SystemSample {
   } | null;
 }
 
+interface NetworkSample {
+  download: number | null;
+  upload: number | null;
+  utilization: number | null;
+  connected: boolean;
+}
+
+interface StorageSample {
+  total: number | null;
+  free: number | null;
+  read: number | null;
+  write: number | null;
+  activity: number | null;
+}
+
+interface IoReading {
+  network?: NetworkSample | null;
+  storage?: StorageSample | null;
+}
+
 interface MetricDelivery {
   ids: number[];
   sample: SystemSample;
+  io?: Record<number, IoReading>;
 }
 
 declare global {
@@ -36,9 +57,9 @@ declare global {
   }
 }
 
-const receivers = new Map<number, (sample: SystemSample) => void>();
-window.__AETHER_METRICS__ = ({ ids, sample }) => {
-  for (const id of ids) receivers.get(id)?.(sample);
+const receivers = new Map<number, (sample: SystemSample, io?: IoReading) => void>();
+window.__AETHER_METRICS__ = ({ ids, sample, io }) => {
+  for (const id of ids) receivers.get(id)?.(sample, io?.[id]);
 };
 
 type ClockUpdate = (now: Date) => void;
@@ -112,15 +133,24 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       metric.hidden = false;
       const fr = config.locale === "fr";
       const isTemperature = config.kind === "temperature";
+      const isNetwork = config.kind === "network";
+      const isStorage = config.kind === "storage";
+      const storageActivity = config.storageView === "activity";
+      const secondLine = tile.querySelector<SVGPolylineElement>(".metric-line-secondary");
       const thermalZone = config.temperatureSource === "thermalZone";
       label.textContent = isTemperature
         ? thermalZone ? (fr ? "Zone thermique" : "Thermal zone") : (fr ? "Température GPU" : "GPU temperature")
-        : config.kind === "gpu" ? (fr ? "GPU · moteur max." : "GPU · busiest engine") : config.kind.toUpperCase();
-      if (config.kind === "gpu") detail.dataset.gpu = "true";
+        : config.kind === "gpu" ? (fr ? "GPU · moteur max." : "GPU · busiest engine")
+        : isNetwork ? (fr ? "Réseau" : "Network")
+        : isStorage ? `${config.storageVolume ?? "C:"} · ${storageActivity ? (fr ? "Activité" : "Activity") : (fr ? "Espace utilisé" : "Space used")}`
+        : config.kind.toUpperCase();
+      if (config.kind === "gpu" || isNetwork || isStorage) detail.dataset.gpu = "true";
+      if (secondLine) secondLine.style.display = isNetwork && config.metricStyle === "graph" ? "" : "none";
       graph.toggleAttribute("hidden", config.metricStyle !== "graph");
       ring.hidden = config.metricStyle !== "ring";
       bar.hidden = config.metricStyle !== "bar";
       const history: number[] = [];
+      const traffic: [number, number][] = [];
       const fmt = new Intl.NumberFormat(config.locale, { maximumFractionDigits: 1 });
       const gib = (bytes: number) => fmt.format(bytes / (1024 ** 3));
       const unavailable = config.locale === "fr" ? "Indisponible" : "Unavailable";
@@ -130,6 +160,8 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       const markUnavailable = () => {
         setText(value, "—");
         setText(detail, unavailable);
+        traffic.length = 0;
+        secondLine?.removeAttribute("points");
         if (config.metricStyle === "graph") {
           history.length = 0;
           line.removeAttribute("points");
@@ -146,9 +178,80 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
           ? `Dédiée : ${bytes(hardware?.gpuDedicatedBytes)} · Partagée : ${bytes(hardware?.gpuSharedBytes)}\nMémoire max. : ${mhz}`
           : `Dedicated: ${bytes(hardware?.gpuDedicatedBytes)} · Shared: ${bytes(hardware?.gpuSharedBytes)}\nMax memory: ${mhz}`;
       };
-      receivers.set(config.id, (sample) => {
+      const known = (reading: number | null | undefined): reading is number =>
+        typeof reading === "number" && Number.isFinite(reading) && reading >= 0;
+      const rate = (reading: number | null | undefined) => {
+        if (!known(reading)) return "—";
+        if (reading >= 1024 ** 3) return `${fmt.format(reading / 1024 ** 3)} GiB/s`;
+        if (reading >= 1024 ** 2) return `${fmt.format(reading / 1024 ** 2)} MiB/s`;
+        if (reading >= 1024) return `${fmt.format(reading / 1024)} KiB/s`;
+        return `${fmt.format(reading)} B/s`;
+      };
+      const renderLevel = (reading: number) => {
+        const level = Math.max(0, Math.min(100, reading));
+        if (config.metricStyle === "graph") {
+          history.push(level);
+          if (history.length > 60) history.shift();
+          line.setAttribute("points", history.map((p, i) => `${100 * i / Math.max(1, history.length - 1)},${29 - p * 0.28}`).join(" "));
+        } else if (config.metricStyle === "ring") {
+          const next = `${level}%`;
+          if (ring.style.getPropertyValue("--level") !== next) ring.style.setProperty("--level", next);
+        } else {
+          const next = `${level}%`;
+          if (fill.style.width !== next) fill.style.width = next;
+        }
+      };
+      receivers.set(config.id, (sample, io) => {
         window.clearTimeout(staleTimer);
         staleTimer = window.setTimeout(markUnavailable, 12000);
+        if (isNetwork) {
+          const data = io?.network;
+          if (!data || !data.connected) {
+            markUnavailable();
+            if (data && !data.connected) setText(detail, fr ? "Interface déconnectée" : "Interface disconnected");
+            return;
+          }
+          if (!known(data.download) || !known(data.upload)) {
+            markUnavailable();
+            return;
+          }
+          setText(value, `↓ ${rate(data.download)}`);
+          const upload = `↑ ${rate(data.upload)}`;
+          if (config.metricStyle === "graph") {
+            traffic.push([data.download, data.upload]);
+            if (traffic.length > 60) traffic.shift();
+            const max = Math.max(1024, ...traffic.flat());
+            const scale = 2 ** Math.ceil(Math.log2(max));
+            const points = (direction: 0 | 1) => traffic.map((p, i) =>
+              `${100 * i / Math.max(1, traffic.length - 1)},${29 - p[direction] / scale * 28}`).join(" ");
+            line.setAttribute("points", points(0));
+            secondLine?.setAttribute("points", points(1));
+            setText(detail, `${upload}\n${fr ? "Échelle" : "Scale"} 0–${rate(scale)}`);
+          } else {
+            renderLevel(known(data.utilization) ? data.utilization : 0);
+            setText(detail, `${upload}\n${fr ? "Lien" : "Link"} : ${known(data.utilization) ? `${fmt.format(data.utilization)}%` : unavailable}`);
+          }
+          return;
+        }
+        if (isStorage) {
+          const data = io?.storage;
+          if (!data || !known(data.total) || data.total <= 0 || !known(data.free)) {
+            markUnavailable();
+            return;
+          }
+          const used = Math.max(0, data.total - data.free);
+          const capacity = used * 100 / data.total;
+          const reading = storageActivity ? data.activity : capacity;
+          if (known(reading)) {
+            setText(value, `${fmt.format(reading)}%`);
+            renderLevel(reading);
+          } else {
+            markUnavailable();
+          }
+          const activity = known(data.activity) ? `${fmt.format(data.activity)}%` : "—";
+          setText(detail, `${gib(used)}/${gib(data.total)} GiB · ${gib(data.free)} GiB ${fr ? "libres" : "free"}\n${fr ? "L" : "R"} ${rate(data.read)} · ${fr ? "É" : "W"} ${rate(data.write)} · ${fr ? "Act." : "Busy"} ${activity}`);
+          return;
+        }
         const memory = sample.memory;
         const hardware = sample.hardware;
         const reading = config.kind === "cpu" ? sample.cpu
@@ -173,17 +276,7 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
             ? `${gib(memory.total - memory.available)} / ${gib(memory.total)} GiB · ${gib(memory.available)} ${fr ? "dispo." : "free"}`
             : fr ? "Temps processeur" : "Processor time");
         }
-        if (config.metricStyle === "graph") {
-          history.push(level);
-          if (history.length > 60) history.shift();
-          line.setAttribute("points", history.map((p, i) => `${100 * i / Math.max(1, history.length - 1)},${29 - p * 0.28}`).join(" "));
-        } else if (config.metricStyle === "ring") {
-          const next = `${level}%`;
-          if (ring.style.getPropertyValue("--level") !== next) ring.style.setProperty("--level", next);
-        } else {
-          const next = `${level}%`;
-          if (fill.style.width !== next) fill.style.width = next;
-        }
+        renderLevel(level);
       });
       staleTimer = window.setTimeout(markUnavailable, 12000);
       window.addEventListener("pagehide", () => window.clearTimeout(staleTimer), { once: true });

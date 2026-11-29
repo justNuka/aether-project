@@ -64,7 +64,7 @@ export function setPreviewSurface(enabled: boolean, mode: PreviewMode): Promise<
 export const widgetColors = ["violet", "blue", "green", "neutral"] as const;
 export type WidgetColor = (typeof widgetColors)[number];
 
-export const widgetKinds = ["clock", "cpu", "ram", "gpu", "temperature"] as const;
+export const widgetKinds = ["clock", "cpu", "ram", "gpu", "temperature", "network", "storage"] as const;
 export type WidgetKind = (typeof widgetKinds)[number];
 export const metricStyles = ["graph", "ring", "bar"] as const;
 export type MetricStyle = (typeof metricStyles)[number];
@@ -91,6 +91,9 @@ export interface WidgetConfig {
   refreshSeconds: 1 | 2 | 5;
   metricStyle: MetricStyle;
   temperatureSource?: TemperatureSource;
+  networkInterface?: string;
+  storageVolume?: string | null;
+  storageView?: "capacity" | "activity";
 }
 
 export interface WidgetLayout {
@@ -135,4 +138,13 @@ export function saveWidgets(layout: WidgetLayout): Promise<WidgetSnapshot> {
 
 export function editWidgets(editing: boolean, commit = false, snap = true): Promise<WidgetSnapshot> {
   return invoke<WidgetSnapshot>("edit_widgets", { editing, commit, snap });
+}
+
+export interface IoSources {
+  interfaces: { id: string; label: string; connected: boolean }[] | null;
+  volumes: string[] | null;
+}
+
+export function getIoSources(): Promise<IoSources> {
+  return invoke<IoSources>("get_io_sources");
 }

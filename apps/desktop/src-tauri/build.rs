@@ -5,6 +5,7 @@ fn main() {
             "get_desktop_diagnostics",
             "set_preview_surface",
             "get_widgets",
+            "get_io_sources",
             "save_widgets",
             "edit_widgets",
             "drag_widget",

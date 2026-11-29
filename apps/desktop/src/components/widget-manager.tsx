@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { messages } from "@/lib/i18n";
 import {
-  getWidgets, saveWidgets, editWidgets, widgetColors, widgetKinds, metricStyles, temperatureSources,
+  getWidgets, saveWidgets, editWidgets, getIoSources, type IoSources, widgetColors, widgetKinds, metricStyles, temperatureSources,
   type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetKind, type WidgetLayout, type WidgetSnapshot,
 } from "@/lib/native";
 import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, type LayoutPreset } from "@/lib/widget-layout";
@@ -100,7 +100,7 @@ function LayoutEditor({ widgets, monitors, selected, t, onSelect, onChange }: {
                     const label = widgetLabel(widget, t[widget.kind]);
                     const sample = widget.kind === "clock"
                       ? (widget.hour24 ? "23:42" : "11:42") + (widget.seconds ? ":08" : "") + (!widget.hour24 ? " PM" : "")
-                      : widget.kind === "temperature" ? "52 °C" : widget.kind === "cpu" ? "24%" : widget.kind === "gpu" ? "36%" : "41%";
+                      : widget.kind === "temperature" ? "52 °C" : widget.kind === "network" ? "12 MiB/s" : widget.kind === "storage" ? "58%" : widget.kind === "cpu" ? "24%" : widget.kind === "gpu" ? "36%" : "41%";
                     return (
                       <div key={widget.id} data-widget-tile role="button" tabIndex={0} aria-pressed={active}
                         aria-label={label} title={`${label} · ${t.widgetDrag}`}
@@ -139,6 +139,9 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const [kindFilter, setKindFilter] = useState<"all" | WidgetKind>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
   const [query, setQuery] = useState("");
+  const [ioSources, setIoSources] = useState<IoSources | null>(null);
+  const [ioBusy, setIoBusy] = useState(false);
+  const [ioError, setIoError] = useState(false);
   const [presetScreen, setPresetScreen] = useState<string | null>(null);
   const [presetNotice, setPresetNotice] = useState("");
   const [presetUndo, setPresetUndo] = useState<{ before: WidgetLayout; after: WidgetLayout } | null>(null);
@@ -178,6 +181,15 @@ export function WidgetManager({ locale, t, connected }: Props) {
     return () => window.removeEventListener("focus", refresh);
   }, [editing, busy, reload]);
   const runtime = snapshot?.runtime.find((item) => item.id === widget?.id);
+
+  async function refreshIoSources() {
+    if (ioBusy) return;
+    setIoBusy(true);
+    setIoError(false);
+    try { setIoSources(await getIoSources()); }
+    catch { setIoError(true); }
+    finally { setIoBusy(false); }
+  }
 
   function change(next: WidgetConfig) {
     setPresetNotice("");
@@ -321,7 +333,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
                   <div key={kind} className="flex flex-col gap-2 rounded-xl border border-border p-3">
                     <p className="font-semibold">{t[kind]}</p>
                     <p className="flex-1 text-xs text-muted-foreground">{t[`${kind}Help`]}</p>
-                    <Button disabled={!primary || widgets.length >= limit} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : kind === "ram" ? "addRam" : kind === "gpu" ? "addGpu" : "addTemperature"]}</Button>
+                    <Button disabled={!primary || widgets.length >= limit} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : kind === "ram" ? "addRam" : kind === "gpu" ? "addGpu" : kind === "temperature" ? "addTemperature" : kind === "network" ? "addNetwork" : "addStorage"]}</Button>
                   </div>
                 ))}
               </div>
@@ -457,6 +469,40 @@ export function WidgetManager({ locale, t, connected }: Props) {
                     ))}
                   </div> : (
                     <div className="space-y-3">
+                      {(widget.kind === "network" || widget.kind === "storage") && (
+                        <div className="space-y-2">
+                          <Button variant="outline" disabled={ioBusy} onClick={() => void refreshIoSources()}>{ioBusy ? t.ioDiscovering : t.refreshIoSources}</Button>
+                          {ioError && <p role="status" className="text-xs text-muted-foreground">{t.ioSourcesError}</p>}
+                          {widget.kind === "network" ? (
+                            <label className="block space-y-1 text-xs">{t.networkInterface}
+                              <select className={inputClass} value={widget.networkInterface ?? ""} onChange={(event) => change({ ...widget, networkInterface: event.target.value })}>
+                                <option value="">{t.networkAuto}</option>
+                                {widget.networkInterface && !ioSources?.interfaces?.some((item) => item.id === widget.networkInterface) && <option value={widget.networkInterface}>{t.savedIoSource}</option>}
+                                {ioSources?.interfaces?.map((item) => <option key={item.id} value={item.id}>{item.label || item.id}{item.connected ? "" : ` · ${t.ioDisconnected}`}</option>)}
+                              </select>
+                              <span className="block text-muted-foreground">{t.networkHelp}</span>
+                              {ioSources && ioSources.interfaces === null && <span>{t.ioSourcesError}</span>}
+                            </label>
+                          ) : (
+                            <>
+                              <label className="block space-y-1 text-xs">{t.storageVolume}
+                                <select className={inputClass} value={widget.storageVolume ?? "C:"} onChange={(event) => change({ ...widget, storageVolume: event.target.value })}>
+                                  {!ioSources?.volumes?.includes(widget.storageVolume ?? "C:") && <option value={widget.storageVolume ?? "C:"}>{widget.storageVolume ?? "C:"} · {t.savedIoSource}</option>}
+                                  {ioSources?.volumes?.map((volume) => <option key={volume} value={volume}>{volume}</option>)}
+                                </select>
+                                <span className="block text-muted-foreground">{t.storageHelp}</span>
+                                {ioSources && ioSources.volumes === null && <span>{t.ioSourcesError}</span>}
+                              </label>
+                              <label className="block space-y-1 text-xs">{t.storageView}
+                                <select className={inputClass} value={widget.storageView ?? "capacity"} onChange={(event) => change({ ...widget, storageView: event.target.value as "capacity" | "activity" })}>
+                                  <option value="capacity">{t.storageCapacity}</option>
+                                  <option value="activity">{t.storageActivity}</option>
+                                </select>
+                              </label>
+                            </>
+                          )}
+                        </div>
+                      )}
                       {widget.kind === "temperature" && (
                         <label className="block space-y-1 text-xs">{t.temperatureSource}
                           <select className={inputClass} value={widget.temperatureSource ?? "gpu"} onChange={(e) => change({ ...widget, temperatureSource: e.target.value as NonNullable<WidgetConfig["temperatureSource"]> })}>

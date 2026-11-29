@@ -44,6 +44,7 @@ fn main() {
             desktop::get_desktop_diagnostics,
             desktop::set_preview_surface,
             widgets::get_widgets,
+            widgets::get_io_sources,
             widgets::save_widgets,
             widgets::edit_widgets,
             widgets::drag_widget

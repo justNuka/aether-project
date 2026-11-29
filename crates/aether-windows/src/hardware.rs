@@ -36,10 +36,10 @@ pub struct HardwareSample {
     pub thermal_zone_temperature: Option<f64>,
 }
 
-struct Query(PDH_HQUERY);
+pub(crate) struct Query(PDH_HQUERY);
 
 impl Query {
-    fn open() -> Option<Self> {
+    pub(crate) fn open() -> Option<Self> {
         let mut handle = std::ptr::null_mut();
         // SAFETY: local live data source; initialized output handle.
         if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut handle) } != 0 || handle.is_null() {
@@ -48,7 +48,7 @@ impl Query {
         Some(Self(handle))
     }
 
-    fn add(&self, path: &str) -> Option<PDH_HCOUNTER> {
+    pub(crate) fn add(&self, path: &str) -> Option<PDH_HCOUNTER> {
         let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
         let mut counter = std::ptr::null_mut();
         // SAFETY: query is owned by this worker; path is NUL-terminated.
@@ -57,7 +57,7 @@ impl Query {
         .then_some(counter)
     }
 
-    fn collect(&self) -> bool {
+    pub(crate) fn collect(&self) -> bool {
         // SAFETY: valid owned query; called only by the owning worker.
         unsafe { PdhCollectQueryData(self.0) == 0 }
     }
@@ -70,9 +70,9 @@ impl Drop for Query {
     }
 }
 
-type CounterRows = Vec<(String, f64)>;
+pub(crate) type CounterRows = Vec<(String, f64)>;
 
-fn rows(counter: Option<PDH_HCOUNTER>) -> Option<CounterRows> {
+pub(crate) fn rows(counter: Option<PDH_HCOUNTER>) -> Option<CounterRows> {
     let counter = counter?;
     let format = PDH_FMT_DOUBLE | PDH_FMT_NOCAP100 | PDH_FMT_NOSCALE;
     let mut bytes = 0u32;
