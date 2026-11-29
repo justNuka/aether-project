@@ -177,7 +177,11 @@ fn attach_on_gui(app: &AppHandle, window: &WebviewWindow, host: DesktopHost) -> 
     receiver.recv().map_err(|error| error.to_string())?
 }
 
-fn present_on_gui(app: &AppHandle, window: &WebviewWindow, mode: PreviewMode) -> Result<(), String> {
+fn present_on_gui(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    mode: PreviewMode,
+) -> Result<(), String> {
     let order = match mode {
         PreviewMode::Desktop => PreviewOrder::Attached,
         PreviewMode::Bottom => PreviewOrder::Bottom,
@@ -189,7 +193,9 @@ fn present_on_gui(app: &AppHandle, window: &WebviewWindow, mode: PreviewMode) ->
     app.run_on_main_thread(move || {
         let result = raw_handle(&window)
             .ok_or_else(|| "invalidWindow".to_owned())
-            .and_then(|handle| desktop_layer::present_preview(handle, order).map_err(str::to_owned));
+            .and_then(|handle| {
+                desktop_layer::present_preview(handle, order).map_err(str::to_owned)
+            });
         let _ = sender.send(result);
     })
     .map_err(|error| error.to_string())?;
@@ -273,7 +279,9 @@ fn watch_preview(app: AppHandle, generation: u64) {
             }
             // IsWindowVisible also reflects the parent. Do not fight Explorer
             // when it hides an attached parent, or show a cloaked virtual desktop.
-            if status.native.is_some_and(|native| native.minimized || !native.shown)
+            if status
+                .native
+                .is_some_and(|native| native.minimized || !native.shown)
                 && let (Some(window), Some(effective)) = (&state.window, status.effective)
                 && let Err(error) = present_on_gui(&app, window, effective)
             {
