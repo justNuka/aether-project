@@ -188,7 +188,10 @@ pub(crate) fn present_on_gui(
                 desktop_layer::present_preview(handle, order).map_err(str::to_owned)?;
                 if mode == PreviewMode::Desktop {
                     let observed = desktop_layer::inspect_preview(handle);
-                    eprintln!("desktop order applied: requested={order:?}, observed={observed:?}");
+                    eprintln!(
+                        "desktop order applied: window={}, requested={order:?}, observed={observed:?}",
+                        window.label()
+                    );
                 }
                 Ok(())
             });

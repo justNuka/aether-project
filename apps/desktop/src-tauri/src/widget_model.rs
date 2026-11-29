@@ -289,7 +289,10 @@ mod tests {
         };
         let next = capture_placement(&clock(), &[monitor], -1819, 101, 301, 149, true).unwrap();
         assert_eq!(next.monitor, "secondary");
-        assert_eq!((next.x, next.y, next.width, next.height), (96, 96, 304, 144));
+        assert_eq!(
+            (next.x, next.y, next.width, next.height),
+            (96, 96, 304, 144)
+        );
     }
 
     #[test]

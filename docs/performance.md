@@ -1,6 +1,6 @@
 # Performance
 
-Performance is a design constraint, not a marketing claim. No baseline has been measured yet.
+Performance is a design constraint, not a marketing claim. A preliminary Task Manager observation is recorded below; a protocol-compliant baseline has not yet been measured.
 
 ## Proposed budgets
 
@@ -22,3 +22,7 @@ Measure engine only, settings open/closed, single widget, multiple widgets, dock
 ## Design rules
 
 Prefer push events, coalescing and bounded caches. Suspend hidden surfaces; stop workers for disabled modules; avoid unnecessary WebViews and high-frequency timers. Measure before adopting native rendering. Report regressions relative to baseline and explain trade-offs in PRs. Store reproducible methodology and sanitized results in benchmarks/.
+
+## Preliminary observation — 0.2.0, 2026-11-29
+
+Maintainer reported approximately 10 MB for Aether Desktop and 150–180 MB for its WebView process group during the PR #12 widget tests. Number of active widgets, settings visibility, release/debug build, measurement column, sampling duration and shared-process attribution were not specified. The simple sum is 160–190 MB if both numbers are comparable and non-overlapping; it is not a validated aggregate private working set and must not be used as a direct pass/fail against the 100 MiB budget. The engine figure is encouraging; the renderer group merits measurement. Preserve this as a preliminary observation, then collect the protocol-compliant zero/one/three/six-widget matrix with settings visible and hidden. Compare grouped surfaces per monitor/display mode or releasing the hidden settings WebView before committing to a new rendering architecture. No performance optimization or renderer replacement in the corrective overview PR.

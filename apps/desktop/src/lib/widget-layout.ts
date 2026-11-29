@@ -40,3 +40,18 @@ export function nextWidgetId(widgets: WidgetConfig[]) {
   while (widgets.some((widget) => widget.id === id)) id++;
   return id;
 }
+
+export function resolveWidgetMonitor(widget: WidgetConfig, monitors: MonitorInfo[]): MonitorInfo | undefined {
+  return monitors.find((monitor) => monitor.device === widget.monitor)
+    ?? monitors.find((monitor) => monitor.primary)
+    ?? monitors[0];
+}
+
+export function overviewBounds(monitors: MonitorInfo[]) {
+  if (!monitors.length) return null;
+  const x = Math.min(...monitors.map((monitor) => monitor.bounds.x));
+  const y = Math.min(...monitors.map((monitor) => monitor.bounds.y));
+  const right = Math.max(...monitors.map((monitor) => monitor.bounds.x + monitor.bounds.width));
+  const bottom = Math.max(...monitors.map((monitor) => monitor.bounds.y + monitor.bounds.height));
+  return { x, y, width: Math.max(1, right - x), height: Math.max(1, bottom - y) };
+}
