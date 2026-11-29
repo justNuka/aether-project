@@ -66,7 +66,6 @@ function LayoutEditor({ widgets, monitors, selected, t, onSelect, onChange }: {
     if (!current || current.pointer !== event.pointerId) return;
     const dx = (event.clientX - current.startX) / current.scaleX;
     const dy = (event.clientY - current.startY) / current.scaleY;
-    if (dx === 0 && dy === 0) return;
     const original = current.original;
     onChange(fitWidget(current.resize
       ? { ...original, width: original.width + dx, height: original.height + dy }
