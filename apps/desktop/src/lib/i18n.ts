@@ -134,7 +134,7 @@ const en = {
   showSurface: "Show preview",
   hideSurface: "Remove preview",
   surfaceError: "Could not update the preview.",
-  backgroundHelp: "Closing settings keeps Aether in the notification area. Use Quit from the tray to stop it.",
+  backgroundHelp: "Closing settings releases its window and discards unsaved edits. Aether and saved widgets keep running in the notification area. Reopen settings or quit from the tray.",
   safety: "Native Windows desktop unchanged",
   offline: "Preferences stay on this device.",
 } as const;
@@ -275,7 +275,7 @@ const fr: Record<keyof typeof en, string> = {
   showSurface: "Afficher l’aperçu",
   hideSurface: "Retirer l’aperçu",
   surfaceError: "Impossible de modifier l’aperçu.",
-  backgroundHelp: "Fermer les paramètres laisse Aether dans la zone de notification. Utilisez Quitter pour l’arrêter.",
+  backgroundHelp: "Fermer les paramètres libère leur fenêtre et annule les modifications non enregistrées. Aether et les widgets enregistrés restent actifs. Rouvrez les paramètres ou quittez depuis la zone de notification.",
   safety: "Bureau Windows natif inchangé",
   offline: "Les préférences restent sur cet appareil.",
 };

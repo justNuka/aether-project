@@ -298,10 +298,11 @@ fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
             id,
             placement: state.running.get(&id).map(|item| item.placement.clone()),
             error: state.errors.get(&id).cloned(),
-            warning: state
-                .running
-                .get(&id)
-                .and_then(|item| item.recovery.promotion_retry_at.map(|_| "promotionDeferred")),
+            warning: state.running.get(&id).and_then(|item| {
+                item.recovery
+                    .promotion_retry_at
+                    .map(|_| "promotionDeferred")
+            }),
         })
         .collect();
     WidgetSnapshot {
@@ -626,9 +627,10 @@ pub async fn edit_widgets(
     if !editing {
         finish_edit(&app, &mut state, &monitors, commit, snap)?;
     } else if !state.editing {
-        if !app
-            .get_webview_window("settings")
-            .is_some_and(|window| window.is_visible().unwrap_or(false))
+        if crate::settings::is_closing()
+            || !app
+                .get_webview_window(crate::settings::LABEL)
+                .is_some_and(|window| window.is_visible().unwrap_or(false))
         {
             return Err("settings window is not visible".into());
         }
@@ -650,18 +652,16 @@ pub async fn edit_widgets(
     Ok(snapshot(&state, monitors))
 }
 
-// Called from the settings close event. Never wait on the GUI thread.
-pub fn cancel_edit_on_hide(app: AppHandle) {
-    std::thread::spawn(move || {
-        let gate = app.state::<WidgetGate>();
-        let Ok(mut state) = gate.0.lock() else {
-            return;
-        };
-        if state.editing && !desktop::is_shutting_down() {
-            let monitors = aether_windows::enumerate_monitors().unwrap_or_default();
-            let _ = finish_edit(&app, &mut state, &monitors, false, false);
+// Called by the settings close worker before releasing the WebView.
+pub fn cancel_edit_on_close(app: &AppHandle) {
+    let gate = app.state::<WidgetGate>();
+    let mut state = gate.0.lock().unwrap_or_else(|error| error.into_inner());
+    if state.editing && !desktop::is_shutting_down() {
+        let monitors = aether_windows::enumerate_monitors().unwrap_or_default();
+        if let Err(error) = finish_edit(app, &mut state, &monitors, false, false) {
+            eprintln!("could not cancel desktop edit on close: {error}");
         }
-    });
+    }
 }
 
 pub fn shutdown(app: &AppHandle) {

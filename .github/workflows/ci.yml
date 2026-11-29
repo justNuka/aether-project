@@ -32,6 +32,9 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Resolve Rust dependencies
         run: cargo fetch --locked
+      - name: Benchmark calculation tests
+        shell: pwsh
+        run: ./benchmarks/Measure-Aether.ps1 -SelfTest
       - name: Frontend typecheck
         run: pnpm typecheck
       - name: Frontend lint

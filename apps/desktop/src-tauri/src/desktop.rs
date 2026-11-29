@@ -369,7 +369,7 @@ pub fn request_shutdown(app: AppHandle) {
             let app = app.clone();
             move || {
                 drop(app.remove_tray_by_id("aether-tray"));
-                if let Some(window) = app.get_webview_window(crate::tray::SETTINGS_LABEL)
+                if let Some(window) = app.get_webview_window(crate::settings::LABEL)
                     && let Err(error) = window.destroy()
                 {
                     eprintln!("settings shutdown failed: {error}");
