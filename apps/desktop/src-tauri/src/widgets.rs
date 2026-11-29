@@ -21,7 +21,7 @@ use tauri::{
 use crate::{
     desktop::{self, PreviewMode},
     widget_model::{
-        MAX_FILE_BYTES, Placement, SurfaceMember, SurfacePlan, WidgetKind, WidgetLayout, place,
+        MAX_FILE_BYTES, MAX_WIDGETS, Placement, SurfaceMember, SurfacePlan, WidgetKind, WidgetLayout, place,
         plan_surfaces,
     },
 };
@@ -105,6 +105,8 @@ pub struct WidgetSnapshot {
     editing: bool,
     individual_renderer: bool,
     surface_count: usize,
+    active_count: usize,
+    max_widgets: usize,
     monitors: Vec<MonitorInfo>,
     runtime: Vec<WidgetRuntime>,
 }
@@ -420,6 +422,16 @@ fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
         editing: state.editing,
         individual_renderer: individual_renderer(),
         surface_count: state.running.len(),
+        active_count: state
+            .running
+            .values()
+            .filter(|surface| {
+                desktop::raw_handle(&surface.window).is_some_and(desktop_layer::is_owned_window)
+            })
+            .flat_map(|surface| &surface.plan.members)
+            .filter(|member| !state.errors.contains_key(&member.config.id))
+            .count(),
+        max_widgets: MAX_WIDGETS,
         monitors,
         runtime,
     }

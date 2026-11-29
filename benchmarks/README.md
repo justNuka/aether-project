@@ -67,3 +67,13 @@ The host writes a local aggregate status snapshot every two seconds only when op
 Remove-Item Env:AETHER_BENCHMARK -ErrorAction SilentlyContinue
 Remove-Item Env:AETHER_WIDGET_RENDERER -ErrorAction SilentlyContinue
 ```
+
+## Scaling to 20 widgets
+
+The current configured limit is 20. Use the verified launch instructions above with grouped rendering and diagnostics. First repeat six enabled widgets, then enable/add to 10, 15 and 20, save each layout and close settings. Keep the layout compact, use the same display mode and a consistent mix of clock/CPU/RAM and refresh intervals. Confirm all widgets visibly render and metrics update before each run. For example, at 20:
+
+```powershell
+.\benchmarks\Measure-Aether.ps1 -Scenario '20-widgets-grouped-closed' -WidgetCount 20 -SettingsState Closed -Renderer Grouped -BuildKind Release -IntervalSeconds 1 -IncludeGpu -Commit (git rev-parse HEAD)
+```
+
+Change both scenario and expected count at each step. Verify RuntimeVerified and ObservedWidgets; record ObservedSurfaces instead of assuming one. Different counts naturally have different layout fingerprints; compare fingerprints only for matched repeats or matched A/B. Repeat at least three times for stable conclusions. Test a second layout spanning monitors/modes separately. For comparable restore-attempt timing, quit/relaunch after saving the target count (do not reuse timing from a previous layout). Normal mode, editing and individual override can create up to 20 independent WebViews; measure editing peaks separately, and do not assume they meet steady-state budgets.

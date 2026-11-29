@@ -115,6 +115,8 @@ export interface WidgetSnapshot {
   editing: boolean;
   individualRenderer: boolean;
   surfaceCount: number;
+  activeCount: number;
+  maxWidgets: number;
   monitors: MonitorInfo[];
   runtime: WidgetRuntime[];
 }

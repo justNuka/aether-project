@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::desktop::PreviewMode;
 
-pub const MAX_WIDGETS: usize = 6;
+pub const MAX_WIDGETS: usize = 20;
+const MAX_SURFACE_EDGE: i64 = 4096;
+const MAX_SURFACE_PIXELS: i64 = 4_194_304;
 pub const MAX_FILE_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,7 +193,9 @@ impl SurfacePlan {
         let width = right - left;
         let height = bottom - top;
         // Avoid turning sparse widgets into an enormous transparent texture.
-        if width > 4096 || height > 4096 || width * height > 4_194_304 {
+        if width > MAX_SURFACE_EDGE
+            || height > MAX_SURFACE_EDGE
+            || width * height > MAX_SURFACE_PIXELS {
             return false;
         }
         self.bounds.x = left as i32;
@@ -422,6 +426,82 @@ mod tests {
             member(2, "wide", 3700, 2000, PreviewMode::Desktop),
         ];
         assert_eq!(plan_surfaces(members, false, false).len(), 2);
+    }
+
+    #[test]
+    fn accepts_twenty_widgets_and_rejects_twenty_one() {
+        let mut layout = WidgetLayout {
+            widgets: (1..=20)
+                .map(|id| {
+                    let mut widget = clock();
+                    widget.id = id;
+                    widget
+                })
+                .collect(),
+            ..WidgetLayout::default()
+        };
+        assert!(layout.validate().is_ok());
+        let encoded = serde_json::to_vec(&layout).unwrap();
+        assert!((encoded.len() as u64) < MAX_FILE_BYTES);
+        assert_eq!(
+            serde_json::from_slice::<WidgetLayout>(&encoded).unwrap(),
+            layout
+        );
+        let mut extra = clock();
+        extra.id = 21;
+        extra.enabled = false;
+        layout.widgets.push(extra);
+        assert!(layout.validate().is_err());
+    }
+
+    #[test]
+    fn twenty_compact_widgets_share_one_surface_and_edit_individually() {
+        let members: Vec<_> = (0..20)
+            .map(|i| {
+                member(
+                    i + 1,
+                    "left",
+                    -1800 + (i % 5) as i32 * 310,
+                    (i / 5) as i32 * 160,
+                    PreviewMode::Desktop,
+                )
+            })
+            .collect();
+        let plans = plan_surfaces(members.clone(), false, false);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].members.len(), 20);
+        assert_eq!(plans[0].bounds.width, 1540);
+        assert_eq!(plans[0].bounds.height, 630);
+        assert_eq!(plan_surfaces(members.clone(), true, false).len(), 20);
+        assert_eq!(plan_surfaces(members, false, true).len(), 20);
+    }
+
+    #[test]
+    fn twenty_sparse_widgets_stay_within_surface_budget() {
+        let members: Vec<_> = (0..20)
+            .map(|i| {
+                member(
+                    i + 1,
+                    "wide",
+                    (i % 5) as i32 * 1800,
+                    (i / 5) as i32 * 1500,
+                    PreviewMode::Desktop,
+                )
+            })
+            .collect();
+        let plans = plan_surfaces(members, false, false);
+        assert!(plans.len() > 1);
+        assert_eq!(
+            plans.iter().map(|plan| plan.members.len()).sum::<usize>(),
+            20
+        );
+        for plan in plans {
+            let width = i64::from(plan.bounds.width);
+            let height = i64::from(plan.bounds.height);
+            assert!(width <= MAX_SURFACE_EDGE);
+            assert!(height <= MAX_SURFACE_EDGE);
+            assert!(width * height <= MAX_SURFACE_PIXELS);
+        }
     }
 
     #[test]

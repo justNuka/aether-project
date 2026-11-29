@@ -14,7 +14,7 @@ param(
     [ValidateRange(1, 3600)][int]$DurationSeconds = 120,
     [ValidateRange(1, 60)][int]$IntervalSeconds = 2,
     [ValidateSet('Open', 'Closed', 'Unknown')][string]$SettingsState = 'Unknown',
-    [ValidateRange(-1, 6)][int]$WidgetCount = -1,
+    [ValidateRange(-1, 20)][int]$WidgetCount = -1,
     [ValidateSet('Release', 'Debug', 'Unknown')][string]$BuildKind = 'Unknown',
     [string]$Scenario = 'manual',
     [string]$Commit = 'unknown',

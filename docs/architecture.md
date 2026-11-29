@@ -19,7 +19,7 @@ flowchart TD
 - Core: domain state, module lifecycle, configuration and interfaces independent of Windows/Tauri where practical.
 - Windows adapter: native resources, monitor/window enumeration, events and later shell integration; isolate unsafe code.
 - Frontend: React views, accessible interactions, theme tokens and localized strings. No direct system mutation.
-- Rendering: WebView2 for settings, experimental preview and a bounded initial catalog of clock, CPU and RAM widgets. Normal runtime groups compatible widgets by effective monitor and display mode within a bounded rectangle; Normal mode and temporary edit windows stay independent. Measure grouped surface overhead before increasing the six-widget limit or selecting native rendering. See ADR 0010.
+- Rendering: WebView2 for settings, experimental preview and a bounded initial catalog of clock, CPU and RAM widgets. Normal runtime groups compatible widgets by effective monitor and display mode within a bounded rectangle; Normal mode and temporary edit windows stay independent. The configured limit is 20 (ADR 0012); measure scaling before expanding further or selecting native rendering. See ADR 0010.
 
 ## Initial physical layout
 

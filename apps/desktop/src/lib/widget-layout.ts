@@ -1,6 +1,6 @@
 import type { MonitorInfo, WidgetConfig, WidgetKind } from "./native";
 
-export const maxWidgets = 6;
+export const maxWidgets = 20;
 
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, Math.round(value)));
@@ -54,4 +54,33 @@ export function overviewBounds(monitors: MonitorInfo[]) {
   const right = Math.max(...monitors.map((monitor) => monitor.bounds.x + monitor.bounds.width));
   const bottom = Math.max(...monitors.map((monitor) => monitor.bounds.y + monitor.bounds.height));
   return { x, y, width: Math.max(1, right - x), height: Math.max(1, bottom - y) };
+}
+
+// Try a compact grid before overlapping an existing widget. The monitor's
+// work area and physical coordinates match the host placement contract.
+export function placeNewWidget(widget: WidgetConfig, monitor: MonitorInfo, widgets: WidgetConfig[], monitors: MonitorInfo[]): WidgetConfig {
+  const preferred = fitWidget(widget, monitor);
+  const area = monitor.workArea;
+  const occupied = widgets.filter((item) => item.enabled && resolveWidgetMonitor(item, monitors)?.device === monitor.device)
+    .map((item) => fitWidget(item, monitor));
+  const fits = (candidate: WidgetConfig) => !occupied.some((item) =>
+    candidate.x < item.x + item.width && candidate.x + candidate.width > item.x
+    && candidate.y < item.y + item.height && candidate.y + candidate.height > item.y);
+  if (fits(preferred)) return preferred;
+  const stepX = preferred.width + 12;
+  const stepY = preferred.height + 12;
+  const maxX = Math.max(0, Math.min(32768, area.width - preferred.width));
+  const maxY = Math.max(0, Math.min(32768, area.height - preferred.height));
+  // Bounded by the supported widget count, even on extreme virtual displays.
+  const columns = Math.min(maxWidgets + 1, Math.floor(maxX / stepX) + 1);
+  const rows = Math.min(maxWidgets + 1, Math.floor(maxY / stepY) + 1);
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const candidate = { ...preferred, x: maxX - column * stepX, y: row * stepY };
+      if (fits(candidate)) return candidate;
+    }
+  }
+  // A small or crowded display may have no free rectangle at the saved size.
+  // Preserve dimensions and leave manual positioning available.
+  return preferred;
 }

@@ -33,6 +33,26 @@ window.__AETHER_METRICS__ = ({ ids, sample }) => {
   for (const id of ids) receivers.get(id)?.(sample);
 };
 
+type ClockUpdate = (now: Date) => void;
+const clocks = new Map<number, ClockUpdate[]>();
+const clockTimers: number[] = [];
+
+function startClocks() {
+  for (const [interval, updates] of clocks) {
+    const tick = () => {
+      const now = new Date();
+      for (const update of updates) update(now);
+      const timer = window.setTimeout(tick, interval - (Date.now() % interval) + 20);
+      clockTimers[interval === 1000 ? 0 : 1] = timer;
+    };
+    tick();
+  }
+}
+
+function setText(node: HTMLElement, text: string) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
   const clock = tile.querySelector<HTMLElement>(".clock");
   const time = tile.querySelector<HTMLElement>(".time");
@@ -56,15 +76,12 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       weekday: "long", day: "numeric", month: "long",
     });
     const interval = config.seconds ? 1000 : 60000;
-    let timer: number | undefined;
-    const tick = () => {
-      const now = new Date();
-      time.textContent = timeFormat.format(now);
-      if (config.date) date.textContent = dateFormat.format(now);
-      timer = window.setTimeout(tick, interval - (Date.now() % interval) + 20);
-    };
-    tick();
-    window.addEventListener("pagehide", () => window.clearTimeout(timer), { once: true });
+    const updates = clocks.get(interval) ?? [];
+    updates.push((now) => {
+      setText(time, timeFormat.format(now));
+      if (config.date) setText(date, dateFormat.format(now));
+    });
+    clocks.set(interval, updates);
   }
 
   if (config && config.kind !== "clock" && clock && time && date) {
@@ -97,12 +114,16 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       detail.textContent = initial;
       let staleTimer: number | undefined;
       const markUnavailable = () => {
-        value.textContent = "—";
-        detail.textContent = unavailable;
-        history.length = 0;
-        line.removeAttribute("points");
-        ring.style.setProperty("--level", "0%");
-        fill.style.width = "0%";
+        setText(value, "—");
+        setText(detail, unavailable);
+        if (config.metricStyle === "graph") {
+          history.length = 0;
+          line.removeAttribute("points");
+        } else if (config.metricStyle === "ring") {
+          ring.style.setProperty("--level", "0%");
+        } else {
+          fill.style.width = "0%";
+        }
       };
       receivers.set(config.id, (sample) => {
         window.clearTimeout(staleTimer);
@@ -115,15 +136,21 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
           return;
         }
         const level = Math.max(0, Math.min(100, percent));
-        value.textContent = `${fmt.format(level)}%`;
-        detail.textContent = config.kind === "ram" && memory
+        setText(value, `${fmt.format(level)}%`);
+        setText(detail, config.kind === "ram" && memory
           ? `${gib(memory.total - memory.available)} / ${gib(memory.total)} GiB · ${gib(memory.available)} ${config.locale === "fr" ? "dispo." : "free"}`
-          : config.locale === "fr" ? "Temps processeur" : "Processor time";
-        history.push(level);
-        if (history.length > 60) history.shift();
-        line.setAttribute("points", history.map((p, i) => `${100 * i / Math.max(1, history.length - 1)},${29 - p * 0.28}`).join(" "));
-        ring.style.setProperty("--level", `${level}%`);
-        fill.style.width = `${level}%`;
+          : config.locale === "fr" ? "Temps processeur" : "Processor time");
+        if (config.metricStyle === "graph") {
+          history.push(level);
+          if (history.length > 60) history.shift();
+          line.setAttribute("points", history.map((p, i) => `${100 * i / Math.max(1, history.length - 1)},${29 - p * 0.28}`).join(" "));
+        } else if (config.metricStyle === "ring") {
+          const next = `${level}%`;
+          if (ring.style.getPropertyValue("--level") !== next) ring.style.setProperty("--level", next);
+        } else {
+          const next = `${level}%`;
+          if (fill.style.width !== next) fill.style.width = next;
+        }
       });
       staleTimer = window.setTimeout(markUnavailable, 12000);
       window.addEventListener("pagehide", () => window.clearTimeout(staleTimer), { once: true });
@@ -172,4 +199,9 @@ if (surface && template && surface.width > 0 && surface.height > 0) {
   }
 }
 
-window.addEventListener("pagehide", () => receivers.clear(), { once: true });
+startClocks();
+window.addEventListener("pagehide", () => {
+  for (const timer of clockTimers) window.clearTimeout(timer);
+  clocks.clear();
+  receivers.clear();
+}, { once: true });

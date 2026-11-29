@@ -53,3 +53,16 @@ Release commit `b2fadf8ce4d39c596ed79116cf8786b23f7e0a43`, same Windows build an
 | Grouped | 3.490 | 85.479 | 88.970 | 168.435 | 0.007 | 0 | 7 |
 
 The observed difference is 100.553 MiB private working set (53.1%) and 152.361 MiB private bytes (47.5%). These are exploratory, not a confirmed causal gain; actual visible widgets, surface count and identical layout/refresh behavior remain to be verified. Repeat using schema-2 benchmark diagnostics with identical layout fingerprints, explicit renderer, and actual counts; record GPU and restore-attempt timing separately. Keep the six-widget cap until functional and performance acceptance. CPU rounded to zero at P95 is not proof of zero work.
+
+## PR #16 verified six-widget reference — 2026-11-29
+
+Commit `960286a7f3ad64eb6f1246bb767ec77ea775595e`; Windows 11 build 26300, 8 available logical processors, 31,860 MiB RAM, release, diagnostics and GPU counters enabled, 60 s settle / 120 s sampling / 1 s interval. Each run: 121 memory samples, 120 CPU intervals, zero missing memory samples, RuntimeVerified true. Six-widget runs share layout fingerprint `40b5008f5bfdcd08`; zero-widget run fingerprint `e51670c7e07c975e`. One run per scenario, native observations rather than pixel validation; exact placement, WebView version and power plan not recorded.
+
+| Scenario | Native widgets / surfaces | Host private WS MiB | WebView private WS MiB | Total private WS MiB (mean / P95 / max) | Total private bytes MiB | CPU mean / P95 % | GPU dedicated / shared MiB | Processes | Restore attempt ms |
+| --- | --- | ---: | ---: | --- | ---: | --- | --- | ---: | ---: |
+| Grouped closed | 6 / 1 | 6.009 | 89.588 | 95.597 / 96.762 / 96.918 | 183.016 | 0.068 / 0.388 | 50.926 / 3.723 | 7 | 357 |
+| Individual closed | 6 / 6 | 16.001 | 172.868 | 188.870 / 191.121 / 191.703 | 330.567 | 0.146 / 0.783 | 60.757 / 5.723 | 12 | 809 |
+| Grouped open | 6 / 1 | 5.927 | 120.223 | 126.150 / 127.070 / 127.180 | 231.475 | 0.107 / 0.585 | 68.362 / 3.723 | 8 | 369 |
+| Zero closed | 0 / 0 | 4.131 | 0 | 4.131 / 4.152 / 4.152 | 5.600 | 0.008 / 0 | 0 / 0 | 1 | 380 |
+
+Observed matched closed-state reductions: 93.273 MiB private WS (49.4%), 147.551 MiB private bytes (44.6%), 53.4% relative mean CPU, 55.9% restore attempt duration and 16.2% attributed GPU dedicated memory. Engine utilization sum returned zero in all four runs; this is not proof of zero GPU work, DWM is excluded. Restore timing is not time to first usable render. Six-widget grouped closed met the 20 MiB native / 100 MiB aggregate / 0.5% mean CPU targets on this machine, without a dock. Functional foreground/edit acceptance remains outstanding. Do not treat diagnostics overhead or cross-version differences as a measured optimization. Retain this reference for the 20-widget experiment, not as a general compatibility/performance guarantee.

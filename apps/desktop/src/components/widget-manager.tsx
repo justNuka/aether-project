@@ -6,7 +6,7 @@ import {
   getWidgets, saveWidgets, editWidgets, widgetColors, widgetKinds, metricStyles,
   type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetKind, type WidgetLayout, type WidgetSnapshot,
 } from "@/lib/native";
-import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor } from "@/lib/widget-layout";
+import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget } from "@/lib/widget-layout";
 
 interface Props {
   locale: "en" | "fr";
@@ -136,6 +136,9 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [snap, setSnap] = useState(true);
+  const [kindFilter, setKindFilter] = useState<"all" | WidgetKind>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
+  const [query, setQuery] = useState("");
   const reload = useCallback(async () => {
     setBusy(true);
     setError("");
@@ -150,6 +153,13 @@ export function WidgetManager({ locale, t, connected }: Props) {
 
   const widgets = layout?.widgets ?? [];
   const monitors = snapshot?.monitors ?? [];
+  const limit = snapshot?.maxWidgets ?? maxWidgets;
+  const enabledCount = widgets.filter((item) => item.enabled).length;
+  const needle = query.trim().toLocaleLowerCase(locale);
+  const filteredWidgets = widgets.filter((item) =>
+    (kindFilter === "all" || item.kind === kindFilter)
+    && (statusFilter === "all" || item.enabled === (statusFilter === "enabled"))
+    && (!needle || `${t[item.kind]} ${item.kind} #${item.id} ${item.monitor}`.toLocaleLowerCase(locale).includes(needle)));
   const primary = monitors.find((monitor) => monitor.primary) ?? monitors[0];
   const widget = widgets.find((item) => item.id === selected) ?? widgets[0];
   const monitor = widget ? resolveWidgetMonitor(widget, monitors) : primary;
@@ -167,13 +177,17 @@ export function WidgetManager({ locale, t, connected }: Props) {
     setLayout((old) => old && ({ ...old, widgets: old.widgets.map((item) => item.id === next.id ? next : item) }));
   }
   function add(kind: WidgetKind, source?: WidgetConfig) {
-    if (!layout || !primary || widgets.length >= maxWidgets) return;
+    if (!layout || !primary || widgets.length >= limit) return;
     const id = nextWidgetId(widgets);
     const target = source ? monitors.find((item) => item.device === source.monitor) ?? primary : primary;
-    const next = source ? fitWidget({ ...source, id, x: source.x + 24, y: source.y + 24 }, target)
+    const draft = source ? fitWidget({ ...source, id, monitor: target.device, x: source.x + 24, y: source.y + 24 }, target)
       : createWidget(id, target, locale, kind);
+    const next = placeNewWidget(draft, target, widgets, monitors);
     setLayout({ ...layout, widgets: [...widgets, next] });
     setSelected(id);
+    setKindFilter("all");
+    setStatusFilter("all");
+    setQuery("");
   }
   function remove(id: number) {
     setLayout((old) => old && ({ ...old, widgets: old.widgets.filter((item) => item.id !== id) }));
@@ -221,9 +235,22 @@ export function WidgetManager({ locale, t, connected }: Props) {
         </div>
       </div>
       {snapshot && (
-        <p className="mt-3 text-xs text-muted-foreground">
-          {t.widgetSurfaces}: {snapshot.surfaceCount} · {snapshot.editing || snapshot.individualRenderer ? t.widgetRendererIndividual : t.widgetRendererGrouped}
-        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+          {[
+            [t.widgetConfigured, `${widgets.length}/${limit}`],
+            [t.widgetEnabledCount, enabledCount],
+            [t.widgetActiveCount, snapshot.activeCount],
+            [t.widgetSurfaces, snapshot.surfaceCount],
+          ].map(([label, count]) => (
+            <div key={label} className="rounded-lg border border-border p-3">
+              <p className="text-xs text-muted-foreground">{label}</p>
+              <p className="mt-1 font-semibold tabular-nums">{count}</p>
+            </div>
+          ))}
+          <p className="col-span-full text-xs text-muted-foreground">
+            {t.widgetRuntimeSnapshot} · {snapshot.editing || snapshot.individualRenderer ? t.widgetRendererIndividual : t.widgetRendererGrouped}
+          </p>
+        </div>
       )}
       {connected && layout && (
         <div className="mt-4 space-y-3 rounded-xl border border-border p-4">
@@ -257,14 +284,14 @@ export function WidgetManager({ locale, t, connected }: Props) {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold">{t.widgetCatalog}</h3>
-                <span className="text-xs text-muted-foreground">{widgets.length}/{maxWidgets} · {t.widgetLimit}</span>
+                <span className="text-xs text-muted-foreground">{widgets.length}/{limit} · {t.widgetLimit}</span>
               </div>
               <div className="grid gap-2 sm:grid-cols-3">
                 {widgetKinds.map((kind) => (
                   <div key={kind} className="flex flex-col gap-2 rounded-xl border border-border p-3">
                     <p className="font-semibold">{t[kind]}</p>
                     <p className="flex-1 text-xs text-muted-foreground">{t[kind === "clock" ? "clockHelp" : kind === "cpu" ? "cpuHelp" : "ramHelp"]}</p>
-                    <Button disabled={!primary || widgets.length >= maxWidgets} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : "addRam"]}</Button>
+                    <Button disabled={!primary || widgets.length >= limit} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : "addRam"]}</Button>
                   </div>
                 ))}
               </div>
@@ -275,13 +302,36 @@ export function WidgetManager({ locale, t, connected }: Props) {
                 <span role="status" className="text-xs text-muted-foreground">{dirty ? t.unsavedWidgets : t.savedWidgets}</span>
               </div>
               {widgets.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">{t.emptyWidgets}</p> : (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {widgets.map((item) => (
-                    <Button key={item.id} variant={widget?.id === item.id ? "default" : "outline"} aria-pressed={widget?.id === item.id} onClick={() => setSelected(item.id)}>
-                      {t[item.kind]} #{item.id}{!item.enabled ? ` · ${t.disabled}` : ""}
-                    </Button>
-                  ))}
-                </div>
+                <>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                    <input aria-label={t.widgetSearch} placeholder={t.widgetSearch} className={inputClass} value={query} onChange={(event) => setQuery(event.target.value)} />
+                    <select aria-label={t.widgetFilterKind} className={inputClass} value={kindFilter} onChange={(event) => setKindFilter(event.target.value as "all" | WidgetKind)}>
+                      <option value="all">{t.widgetAllKinds}</option>
+                      {widgetKinds.map((kind) => <option key={kind} value={kind}>{t[kind]}</option>)}
+                    </select>
+                    <select aria-label={t.widgetFilterStatus} className={inputClass} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as "all" | "enabled" | "disabled")}>
+                      <option value="all">{t.widgetAllStatuses}</option>
+                      <option value="enabled">{t.enabled}</option>
+                      <option value="disabled">{t.disabled}</option>
+                    </select>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">{filteredWidgets.length}/{widgets.length} · {t.widgetList}</span>
+                    <div className="flex gap-2">
+                      <Button variant="outline" disabled={enabledCount === widgets.length} onClick={() => setLayout({ ...layout, widgets: widgets.map((item) => ({ ...item, enabled: true })) })}>{t.widgetEnableAll}</Button>
+                      <Button variant="outline" disabled={enabledCount === 0} onClick={() => setLayout({ ...layout, widgets: widgets.map((item) => ({ ...item, enabled: false })) })}>{t.widgetDisableAll}</Button>
+                    </div>
+                  </div>
+                  <div className="mt-3 grid max-h-60 gap-2 overflow-y-auto rounded-lg border border-border p-2 sm:grid-cols-2">
+                    {filteredWidgets.map((item) => (
+                      <Button key={item.id} variant={widget?.id === item.id ? "default" : "outline"} aria-pressed={widget?.id === item.id} className="min-w-0 justify-between" onClick={() => setSelected(item.id)}>
+                        <span className="truncate">{t[item.kind]} #{item.id}</span>
+                        <span className="shrink-0 text-xs">{item.enabled ? t.enabled : t.disabled}</span>
+                      </Button>
+                    ))}
+                    {!filteredWidgets.length && <p className="p-2 text-xs text-muted-foreground">{t.widgetNoMatches}</p>}
+                  </div>
+                </>
               )}
             </div>
             {monitors.length > 0 && <LayoutEditor widgets={widgets} monitors={monitors} selected={widget?.id} t={t} onSelect={setSelected} onChange={change} />}
@@ -291,14 +341,14 @@ export function WidgetManager({ locale, t, connected }: Props) {
                   <div>
                     <h3 className="text-sm font-semibold">{t.editWidget} · {t[widget.kind]} #{widget.id}</h3>
                     {runtime && <p className="text-xs text-muted-foreground">
-                      {runtime.placement ? t.widgetReady : t.widgetStopped}
+                      {runtime.placement && !runtime.error ? t.widgetReady : t.widgetStopped}
                       {runtime.placement && ` · ${t.monitorFallback}: ${runtime.placement.monitor}`}
                       {runtime.surfaceLabel && ` · ${runtime.surfaceLabel}`}
                     </p>}
                     {runtime?.error && <p role="alert" className="text-xs">{t.widgetRuntimeError}: {runtime.error}</p>}
                   </div>
                   <div className="flex gap-2">
-                    <Button variant="outline" disabled={!primary || widgets.length >= maxWidgets} onClick={() => add(widget.kind, widget)}>{t.duplicateWidget}</Button>
+                    <Button variant="outline" disabled={!primary || widgets.length >= limit} onClick={() => add(widget.kind, widget)}>{t.duplicateWidget}</Button>
                     <Button variant="outline" onClick={() => remove(widget.id)}>{t.removeWidget}</Button>
                   </div>
                 </div>
