@@ -271,8 +271,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                 if errors.contains_key(id) {
                     continue;
                 }
-                let Some(native) = desktop::raw_handle(&running.window)
-                    .and_then(desktop_layer::inspect_preview)
+                let Some(native) =
+                    desktop::raw_handle(&running.window).and_then(desktop_layer::inspect_preview)
                 else {
                     failed.push((*id, "widget window lost".to_owned()));
                     continue;
@@ -350,7 +350,10 @@ pub fn restore_at_startup(app: AppHandle) {
 }
 
 #[tauri::command]
-pub async fn get_widgets(app: AppHandle, gate: State<'_, WidgetGate>) -> Result<WidgetSnapshot, String> {
+pub async fn get_widgets(
+    app: AppHandle,
+    gate: State<'_, WidgetGate>,
+) -> Result<WidgetSnapshot, String> {
     if desktop::is_shutting_down() {
         return Err("application is shutting down".into());
     }
