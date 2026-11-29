@@ -84,3 +84,75 @@ export function placeNewWidget(widget: WidgetConfig, monitor: MonitorInfo, widge
   // Preserve dimensions and leave manual positioning available.
   return preferred;
 }
+
+
+export const layoutPresets = ["left", "right", "top", "bottom"] as const;
+export type LayoutPreset = (typeof layoutPresets)[number];
+
+export function widgetLabel(widget: WidgetConfig, kindLabel: string): string {
+  const name = widget.name?.trim();
+  return name ? `${name} · ${kindLabel} #${widget.id}` : `${kindLabel} #${widget.id}`;
+}
+
+export function normalizeWidgetName(widget: WidgetConfig): WidgetConfig {
+  const { name, ...rest } = widget;
+  const trimmed = name?.trim();
+  return trimmed ? { ...rest, name: trimmed } : rest;
+}
+
+type PresetResult =
+  | { ok: true; widgets: WidgetConfig[] }
+  | { ok: false; reason: "space" | "missingMonitor" | "noWidgets" };
+
+// Pack in stable ID order, along the selected edge first, wrapping inward
+// into columns/rows as needed. Work-area-relative physical pixel coordinates.
+// A failed attempt is atomic: never shrink widgets or create overlaps.
+function packEdge(widgets: WidgetConfig[], monitor: MonitorInfo, preset: LayoutPreset, gap: number): WidgetConfig[] | null {
+  const { width, height } = monitor.workArea;
+  const vertical = preset === "left" || preset === "right";
+  const reverse = preset === "right" || preset === "bottom";
+  const alongLimit = vertical ? height : width;
+  const inwardLimit = vertical ? width : height;
+  let along = gap;
+  let inward = gap;
+  let shelf = 0;
+  const placed: WidgetConfig[] = [];
+  for (const widget of [...widgets].sort((a, b) => a.id - b.id)) {
+    const length = vertical ? widget.height : widget.width;
+    const depth = vertical ? widget.width : widget.height;
+    if (length + 2 * gap > alongLimit || depth + 2 * gap > inwardLimit) return null;
+    if (along + length + gap > alongLimit) {
+      along = gap;
+      inward += shelf + gap;
+      shelf = 0;
+    }
+    if (inward + depth + gap > inwardLimit) return null;
+    const cross = reverse ? inwardLimit - inward - depth : inward;
+    const x = vertical ? cross : along;
+    const y = vertical ? along : cross;
+    if (x > 32768 || y > 32768) return null;
+    placed.push({ ...widget, x, y });
+    along += length + gap;
+    shelf = Math.max(shelf, depth);
+  }
+  return placed;
+}
+
+// null target applies to each connected screen separately. All configured
+// widgets on the target (including disabled ones) participate. Missing saved
+// screens are never silently reassigned or moved while using a fallback.
+export function applyLayoutPreset(widgets: WidgetConfig[], monitors: MonitorInfo[], target: string | null, preset: LayoutPreset): PresetResult {
+  const screens = monitors.filter((monitor) => target === null || monitor.device === target);
+  if (screens.length === 0) return { ok: false, reason: "missingMonitor" };
+  const replacements = new Map<number, WidgetConfig>();
+  for (const screen of screens) {
+    const group = widgets.filter((widget) => resolveWidgetMonitor(widget, monitors)?.device === screen.device);
+    if (group.some((widget) => widget.monitor !== screen.device)) return { ok: false, reason: "missingMonitor" };
+    if (!group.length) continue;
+    const packed = packEdge(group, screen, preset, 12) ?? packEdge(group, screen, preset, 0);
+    if (!packed) return { ok: false, reason: "space" };
+    for (const widget of packed) replacements.set(widget.id, widget);
+  }
+  if (!replacements.size) return { ok: false, reason: "noWidgets" };
+  return { ok: true, widgets: widgets.map((widget) => replacements.get(widget.id) ?? widget) };
+}

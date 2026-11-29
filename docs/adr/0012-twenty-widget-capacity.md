@@ -1,6 +1,6 @@
 # ADR 0012 — Twenty configured widgets
 
-Status: Proposed; load and Windows functional acceptance pending.
+Status: Accepted for the tested Windows configuration; broader multi-display and repeated measurements remain pending.
 
 The PR #16 verified release A/B at commit 960286a7f3ad64eb6f1246bb767ec77ea775595e hosted six widgets in one grouped native surface rather than six individual surfaces. Attributable private working set was 95.597 MiB versus 188.870 MiB, with matching layout fingerprint. This justifies a bounded capacity experiment, not a guarantee that larger layouts meet the same budget.
 
@@ -13,3 +13,7 @@ Settings provides bounded scrollable list, text search, kind/status filters, all
 Use one aligned clock timer per cadence per surface (at most two), and avoid rewriting unchanged clock/metric text. Only update the selected metric visualization; only graph mode appends to its 60-point history. Preserve individual refresh intervals, unavailable handling, and no-IPC bundled renderer. These are implementation changes, not measured savings.
 
 Benchmark matched 6/10/15/20 grouped layouts; record actual surfaces, configuration fingerprint, CPU, both memory metrics and optional GPU indicators. Start with a compact single-mode layout, then spread across displays or modes. A surface count greater than one is expected when incompatible or spatially distant. Do not extrapolate the six-widget budget to twenty widgets without measurements. The native editing peak is not represented by the steady-state benchmark.
+
+## Acceptance — 2026-11-29
+
+Maintainer reported 13/13 targeted checks passed: capacity and rejection of the 21st widget, auto-placement, search/filter, bulk activation, native counters, clocks/metrics, Win+D/focus, click-through, 20-widget direct editing, save/cancel, persistence and complete disable. Verified release benchmarks at 6, 10 and 20 enabled widgets each used one native surface. See docs/performance.md for measured results. No claim of universal compatibility or twenty-widget compliance with the 100 MiB aggregate target. Follow-up requests: custom names and edge presets (ADR 0013).

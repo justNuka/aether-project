@@ -325,8 +325,12 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
     let mut members = Vec::new();
     for config in state.layout.widgets.iter().filter(|config| config.enabled) {
         if let Some(placement) = place(config, monitors) {
+            // Names are settings-only metadata. A rename must not rebuild
+            // a healthy surface or discard its transient metric history.
+            let mut render_config = config.clone();
+            render_config.name.clear();
             members.push(SurfaceMember {
-                config: config.clone(),
+                config: render_config,
                 placement,
             });
         } else {

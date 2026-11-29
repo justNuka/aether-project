@@ -66,3 +66,15 @@ Commit `960286a7f3ad64eb6f1246bb767ec77ea775595e`; Windows 11 build 26300, 8 ava
 | Zero closed | 0 / 0 | 4.131 | 0 | 4.131 / 4.152 / 4.152 | 5.600 | 0.008 / 0 | 0 / 0 | 1 | 380 |
 
 Observed matched closed-state reductions: 93.273 MiB private WS (49.4%), 147.551 MiB private bytes (44.6%), 53.4% relative mean CPU, 55.9% restore attempt duration and 16.2% attributed GPU dedicated memory. Engine utilization sum returned zero in all four runs; this is not proof of zero GPU work, DWM is excluded. Restore timing is not time to first usable render. Six-widget grouped closed met the 20 MiB native / 100 MiB aggregate / 0.5% mean CPU targets on this machine, without a dock. Functional foreground/edit acceptance remains outstanding. Do not treat diagnostics overhead or cross-version differences as a measured optimization. Retain this reference for the 20-widget experiment, not as a general compatibility/performance guarantee.
+
+## PR #17 verified scaling reference — 2026-11-29
+
+Commit `4c443900e263d9c11b858d9a85e57126416d431d`; Windows 11 build 26300, Ryzen 9 9950X3D reported with 8 available logical processors, 31,860 MiB RAM. Release, grouped, settings closed, diagnostics and GPU counters enabled. Each run settled 60 s and sampled 120 s at 1 s intervals; 121 memory samples, 120 CPU intervals, no missing memory samples, RuntimeVerified true. All three used one native surface and seven attributable processes (six WebView2).
+
+| Enabled widgets | Layout fingerprint | Host private WS MiB | WebView private WS MiB | Total private WS mean / P95 / max MiB | Total private bytes MiB | CPU mean / P95 / max % | GPU dedicated / shared MiB | Restore attempt ms |
+| ---: | --- | ---: | ---: | --- | ---: | --- | --- | ---: |
+| 6 | d5b0de8488d4062d | 5.935 | 83.957 | 89.892 / 90.840 / 90.910 | 182.442 | 0.106 / 0.582 / 0.973 | 59.344 / 3.723 | 365 |
+| 10 | 81970e2f8c8a4576 | 6.418 | 94.652 | 101.071 / 103.281 / 103.422 | 220.268 | 0.099 / 0.579 / 0.970 | 86.340 / 5.723 | 380 |
+| 20 | f7b207780d6a1783 | 6.517 | 103.713 | 110.231 / 111.875 / 112.332 | 247.403 | 0.101 / 0.391 / 0.807 | 107.869 / 5.723 | 313 |
+
+The 6-to-20-widget difference is 20.339 MiB (+22.6%) of attributable private working set; CPU mean remains near 0.1%. The 100 MiB aggregate target is met at six, exceeded at ten and twenty. The host and mean CPU targets are met for each of these layouts. GPU allocation rises with the tested configurations; engine counter sum was zero in all three, DWM excluded. Restore attempt is not full startup latency. Different fingerprints and unknown exact widget mix/geometry/refresh cadence limit causal interpretation; PR #16's six-widget fingerprint differs, so do not attribute the cross-version RAM difference solely to timer/DOM changes. Single run per count on one machine, no multi-surface load or edit peak measured. Fifteen-widget test was not requested for this acceptance. Maintainer reported all 13 targeted functional checks passed, including twenty-widget direct editing and focus recovery. Preserve these as measured references; retain original budgets and treat the 20-widget aggregate result as a measured exception, not a revised target.
