@@ -103,9 +103,7 @@ pub fn close(window: &tauri::Window) {
             // Destruction can be dispatched asynchronously. Do not clear the
             // closing flag until the manager no longer holds the old label.
             let deadline = Instant::now() + Duration::from_secs(5);
-            while app.get_webview_window(LABEL).is_some()
-                && !crate::desktop::is_shutting_down()
-            {
+            while app.get_webview_window(LABEL).is_some() && !crate::desktop::is_shutting_down() {
                 if Instant::now() >= deadline {
                     eprintln!("settings WebView destruction not yet confirmed");
                     return;

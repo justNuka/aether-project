@@ -10,3 +10,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0006 — Independent desktop overlay](0006-independent-desktop-overlay.md)
 - [0007 — Local widget engine](0007-widget-engine.md)
 - [0008 — Shared metrics and desktop editing](0008-system-widgets-and-editing.md)
+- [0009 — Release and recreate settings](0009-settings-webview-lifecycle.md)

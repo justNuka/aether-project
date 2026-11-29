@@ -48,11 +48,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to build Aether Desktop")
         .run(|_app, event| {
-            if let RunEvent::ExitRequested { api, .. } = event
-                && !desktop::is_shutting_down()
+            if let RunEvent::ExitRequested { code, api, .. } = event
+                && (!desktop::is_shutting_down() || code.is_none())
             {
                 // Tauri may request exit when the last window is destroyed.
-                // Only explicit tray shutdown may stop the background host.
+                // Even during shutdown, ignore implicit last-window exits;
+                // the shutdown worker calls app.exit(0) after cleanup.
                 api.prevent_exit();
             }
         });
