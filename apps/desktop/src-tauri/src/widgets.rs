@@ -337,7 +337,9 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
                 placement,
             });
         } else {
-            state.errors.insert(config.id, "no monitor available".into());
+            state
+                .errors
+                .insert(config.id, "no monitor available".into());
         }
     }
     let plans = plan_surfaces(members, state.editing, individual_renderer());
@@ -390,7 +392,10 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
             Err(error) => mark_surface_error(errors, &plan, &error),
         }
     }
-    eprintln!("widget surfaces reconciled: {} windows", state.running.len());
+    eprintln!(
+        "widget surfaces reconciled: {} windows",
+        state.running.len()
+    );
 }
 
 fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
@@ -450,9 +455,10 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
         return;
     }
     let generation = state.generation;
-    let has_desktop = state.running.values().any(|surface| {
-        !surface.plan.editing && surface.plan.mode == PreviewMode::Desktop
-    });
+    let has_desktop = state
+        .running
+        .values()
+        .any(|surface| !surface.plan.editing && surface.plan.mode == PreviewMode::Desktop);
     let app = app.clone();
     std::thread::spawn(move || {
         let mut hardware: Option<HardwareReader> = None;

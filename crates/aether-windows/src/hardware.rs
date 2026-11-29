@@ -12,10 +12,14 @@ use std::{
 };
 
 use windows_sys::Win32::System::Performance::{
-    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_FMT_NOCAP100, PDH_FMT_NOSCALE, PDH_HCOUNTER,
-    PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
-    PdhOpenQueryW,
+    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW,
+    PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
+
+// Formatting flags from the Windows SDK pdh.h, not exported by windows-sys 0.61.
+// Preserve raw units and avoid capping individual counter values at 100.
+const PDH_FMT_NOSCALE: u32 = 0x0000_1000;
+const PDH_FMT_NOCAP100: u32 = 0x0000_8000;
 
 const MAX_COUNTER_BYTES: usize = 4 * 1024 * 1024;
 const MORE_DATA: u32 = 0x800007d2;
@@ -38,9 +42,7 @@ impl Query {
     fn open() -> Option<Self> {
         let mut handle = std::ptr::null_mut();
         // SAFETY: local live data source; initialized output handle.
-        if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut handle) } != 0
-            || handle.is_null()
-        {
+        if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut handle) } != 0 || handle.is_null() {
             return None;
         }
         Some(Self(handle))
@@ -77,7 +79,13 @@ fn rows(counter: Option<PDH_HCOUNTER>) -> Option<CounterRows> {
     let mut count = 0u32;
     // SAFETY: size probe uses null data buffer, writable size/count.
     let status = unsafe {
-        PdhGetFormattedCounterArrayW(counter, format, &mut bytes, &mut count, std::ptr::null_mut())
+        PdhGetFormattedCounterArrayW(
+            counter,
+            format,
+            &mut bytes,
+            &mut count,
+            std::ptr::null_mut(),
+        )
     };
     if status != MORE_DATA || bytes == 0 || bytes as usize > MAX_COUNTER_BYTES {
         return None;
@@ -91,9 +99,7 @@ fn rows(counter: Option<PDH_HCOUNTER>) -> Option<CounterRows> {
     let items = buffer.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
     // SAFETY: this Windows ABI needs at most eight-byte alignment; the
     // buffer is initialized and writable for the advertised byte capacity.
-    if unsafe {
-        PdhGetFormattedCounterArrayW(counter, format, &mut bytes, &mut count, items)
-    } != 0
+    if unsafe { PdhGetFormattedCounterArrayW(counter, format, &mut bytes, &mut count, items) } != 0
         || bytes as usize > capacity
         || count as usize > bytes as usize / size
     {
@@ -325,20 +331,23 @@ impl GpuQuery {
         // Keep the work bounded on pathological provider output. These queries
         // may wake a sleeping adapter; only run when GPU/thermal widgets exist.
         for (high, low, physical) in adapters.into_iter().take(16) {
-            let Some(data) = Adapter::open(high, low).and_then(|adapter| adapter.performance(physical))
+            let Some(data) =
+                Adapter::open(high, low).and_then(|adapter| adapter.performance(physical))
             else {
                 continue;
             };
             let celsius = f64::from(data.temperature) / 10.0;
             // Zero is commonly the unsupported/unpopulated driver value.
             if (0.1..=150.0).contains(&celsius) {
-                result.gpu_temperature =
-                    Some(result.gpu_temperature.map_or(celsius, |old| old.max(celsius)));
+                result.gpu_temperature = Some(
+                    result
+                        .gpu_temperature
+                        .map_or(celsius, |old| old.max(celsius)),
+                );
             }
             let mhz = data.memory_frequency as f64 / 1_000_000.0;
             if (1.0..=100_000.0).contains(&mhz) {
-                result.gpu_memory_mhz =
-                    Some(result.gpu_memory_mhz.map_or(mhz, |old| old.max(mhz)));
+                result.gpu_memory_mhz = Some(result.gpu_memory_mhz.map_or(mhz, |old| old.max(mhz)));
             }
         }
     }
