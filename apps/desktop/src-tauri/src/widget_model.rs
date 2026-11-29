@@ -16,6 +16,8 @@ pub enum WidgetKind {
     Clock,
     Cpu,
     Ram,
+    Gpu,
+    Temperature,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +43,20 @@ pub enum MetricStyle {
     Graph,
     Ring,
     Bar,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TemperatureSource {
+    #[default]
+    Gpu,
+    ThermalZone,
+}
+
+impl TemperatureSource {
+    fn is_default(&self) -> bool {
+        *self == Self::Gpu
+    }
 }
 
 fn default_refresh() -> u8 {
@@ -71,6 +87,8 @@ pub struct WidgetConfig {
     pub refresh_seconds: u8,
     #[serde(default)]
     pub metric_style: MetricStyle,
+    #[serde(default, skip_serializing_if = "TemperatureSource::is_default")]
+    pub temperature_source: TemperatureSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +327,7 @@ mod tests {
             date: true,
             refresh_seconds: 1,
             metric_style: MetricStyle::Graph,
+            temperature_source: TemperatureSource::Gpu,
         }
     }
 
@@ -534,6 +553,23 @@ mod tests {
             layout.widgets[0].name = invalid;
             assert!(layout.validate().is_err());
         }
+    }
+
+    #[test]
+    fn hardware_widget_kinds_and_sources_round_trip() {
+        let mut widget = clock();
+        widget.kind = WidgetKind::Gpu;
+        let gpu = serde_json::to_value(&widget).unwrap();
+        assert_eq!(gpu["kind"], "gpu");
+        assert!(gpu.get("temperatureSource").is_none());
+        widget.kind = WidgetKind::Temperature;
+        widget.temperature_source = TemperatureSource::ThermalZone;
+        let thermal = serde_json::to_value(&widget).unwrap();
+        assert_eq!(thermal["temperatureSource"], "thermalZone");
+        assert_eq!(
+            serde_json::from_value::<WidgetConfig>(thermal).unwrap(),
+            widget
+        );
     }
 
     #[test]

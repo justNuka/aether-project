@@ -8,7 +8,7 @@ Proposed milestone sequence; not release promises or delivery dates. Each milest
 | 0.1.0 Desktop engine | Tray lifecycle, monitor enumeration, transparent experimental surface, configuration | Mixed DPI, hotplug, exit and crash tests; native shell unchanged |
 | 0.2.0 Widgets | Clock catalog, persistent per-monitor layout and visual editor first; direct editing and CPU/RAM/media follow | Enable/disable cleanup; benchmark first widget and multiple widgets |
 | 0.2.1 Performance | Release/recreate settings WebView, process-tree benchmarks, grouped rendering, foreground events, verified diagnostics and bounded 20-widget capacity | Tray lifecycle, settings persistence, verified six-widget baseline and scaling/functional acceptance |
-| 0.2.2 Widget expansion | GPU, temperatures, media | Capability detection, permission/privacy checks, measured overhead |
+| 0.2.2 Widget expansion | GPU/thermal telemetry (initial slice), network, storage, media; explicit CPU sensors after provider review | Capability detection, permission/privacy checks, measured overhead |
 | 0.3.0 Dock | Launchers, open windows, activation, optional reserved area | No native taskbar replacement until recovery verified |
 | 0.4.0 Desktop icons | Import shortcuts, custom layout and virtual folders | No file moves/deletions by default; explicit and reversible native visibility changes |
 | 0.5.0 Dynamic surface | Music, volume, then permissioned notifications | Keyboard accessibility, fullscreen behavior, privacy tests |

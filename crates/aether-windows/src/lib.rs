@@ -59,6 +59,9 @@ pub mod desktop_layer;
 pub mod metrics;
 
 #[cfg(windows)]
+pub mod hardware;
+
+#[cfg(windows)]
 pub mod focus;
 
 #[cfg(windows)]

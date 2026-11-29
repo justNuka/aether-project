@@ -64,10 +64,12 @@ export function setPreviewSurface(enabled: boolean, mode: PreviewMode): Promise<
 export const widgetColors = ["violet", "blue", "green", "neutral"] as const;
 export type WidgetColor = (typeof widgetColors)[number];
 
-export const widgetKinds = ["clock", "cpu", "ram"] as const;
+export const widgetKinds = ["clock", "cpu", "ram", "gpu", "temperature"] as const;
 export type WidgetKind = (typeof widgetKinds)[number];
 export const metricStyles = ["graph", "ring", "bar"] as const;
 export type MetricStyle = (typeof metricStyles)[number];
+export const temperatureSources = ["gpu", "thermalZone"] as const;
+export type TemperatureSource = (typeof temperatureSources)[number];
 
 export interface WidgetConfig {
   id: number;
@@ -88,6 +90,7 @@ export interface WidgetConfig {
   date: boolean;
   refreshSeconds: 1 | 2 | 5;
   metricStyle: MetricStyle;
+  temperatureSource?: TemperatureSource;
 }
 
 export interface WidgetLayout {

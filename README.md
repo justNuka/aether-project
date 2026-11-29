@@ -4,7 +4,7 @@
 
 Aether Desktop is a planned lightweight, modular desktop customization application for Windows, built with Rust, Tauri and modern web technologies. Aether Project is the monorepo for the application and its shared ecosystem.
 
-**Status:** 0.2.1 desktop integration experiment / pre-alpha. Windows integration is experimental; no public release is available.
+**Status:** 0.2.2 desktop integration experiment / pre-alpha. Windows integration is experimental; no public release is available.
 
 ## Vision
 
@@ -57,10 +57,12 @@ The intended direction is open source. The maintainer has not selected a license
 
 ### Widget engine preview
 
-Add clocks from Settings > Widgets, select their screen, edit position/size in the layout diagram, and Save and apply. Up to 20 local clock, CPU or RAM instances with four display modes, color, opacity and date/time options. Enabled widgets restore on startup. Clocks, CPU/RAM and direct desktop editing passed earlier targeted checks; grouped rendering has a verified six-widget release benchmark. Twenty-widget targeted Windows acceptance passed; verified grouped benchmarks at 6, 10 and 20 widgets are documented in docs/performance.md. Optional custom names and edge layout presets are available in settings; broader load and compatibility tests remain open. Compatible widgets share bounded surfaces; editing and Normal mode use individual windows.
+Add clocks from Settings > Widgets, select their screen, edit position/size in the layout diagram, and Save and apply. Up to 20 local clock, CPU, RAM, GPU or temperature instances with four display modes, color, opacity and date/time options. Enabled widgets restore on startup. Clocks, CPU/RAM and direct desktop editing passed earlier targeted checks; grouped rendering has a verified six-widget release benchmark. Twenty-widget targeted Windows acceptance passed; verified grouped benchmarks at 6, 10 and 20 widgets are documented in docs/performance.md. Optional custom names and edge layout presets are available in settings; broader load and compatibility tests remain open. Compatible widgets share bounded surfaces; editing and Normal mode use individual windows.
 
 CPU/RAM use one shared native sampler with graph/ring/bar rendering and 1/2/5-second display refresh. Direct desktop editing temporarily enables interactive move/resize handles; save or cancel to restore normal click-through.
 
 ### Settings lifetime and performance
 
 Closing settings releases its WebView and cancels unsaved editing; saved widgets and the tray continue running. Reopen from the tray. Use [the PowerShell benchmark](benchmarks/README.md) with a release build to compare settings open/closed and widget counts. Actual memory gains are pending measurement.
+
+GPU utilization, dedicated/shared memory use, GPU memory clock and GPU/Windows thermal-zone temperature are experimental, driver-dependent readings. CPU package temperature is not inferred from ACPI zones. See [ADR 0014](docs/adr/0014-gpu-thermal-telemetry.md).

@@ -11,7 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use aether_windows::{MonitorInfo, desktop_layer, focus::FocusWake, metrics::SystemSampler};
+use aether_windows::{
+    MonitorInfo, desktop_layer, focus::FocusWake, hardware::HardwareReader, metrics::SystemSampler,
+};
 use serde::Serialize;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
@@ -21,8 +23,8 @@ use tauri::{
 use crate::{
     desktop::{self, PreviewMode},
     widget_model::{
-        MAX_FILE_BYTES, MAX_WIDGETS, Placement, SurfaceMember, SurfacePlan, WidgetKind,
-        WidgetLayout, place, plan_surfaces,
+        MAX_FILE_BYTES, MAX_WIDGETS, Placement, SurfaceMember, SurfacePlan, TemperatureSource,
+        WidgetKind, WidgetLayout, place, plan_surfaces,
     },
 };
 
@@ -248,6 +250,7 @@ fn build_widget(app: &AppHandle, plan: &SurfacePlan) -> Result<WebviewWindow, St
                 "seconds": config.seconds,
                 "date": config.date,
                 "metricStyle": config.metric_style,
+                "temperatureSource": config.temperature_source,
                 "x": i64::from(member_bounds.x) - i64::from(placement.x),
                 "y": i64::from(member_bounds.y) - i64::from(placement.y),
                 "width": member_bounds.width,
@@ -452,6 +455,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
     });
     let app = app.clone();
     std::thread::spawn(move || {
+        let mut hardware: Option<HardwareReader> = None;
+        let mut hardware_demand = None;
         let focus = FocusWake::new(has_desktop);
         if has_desktop {
             eprintln!("widget foreground events active: {}", focus.active());
@@ -495,6 +500,35 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         .iter()
                         .any(|member| member.config.kind != WidgetKind::Clock)
             });
+            let hardware_members = state
+                .running
+                .iter()
+                .filter(|(id, _)| !errors.contains_key(*id))
+                .flat_map(|(_, running)| &running.plan.members)
+                .map(|member| &member.config)
+                .filter(|config| matches!(config.kind, WidgetKind::Gpu | WidgetKind::Temperature));
+            let mut demand = (false, false, 5u8);
+            for config in hardware_members {
+                if config.kind == WidgetKind::Gpu
+                    || config.temperature_source == TemperatureSource::Gpu
+                {
+                    demand.0 = true;
+                } else {
+                    demand.1 = true;
+                }
+                demand.2 = demand.2.min(config.refresh_seconds);
+            }
+            let next_demand = (demand.0 || demand.1).then_some(demand);
+            if hardware_demand != next_demand {
+                hardware = None;
+                hardware_demand = next_demand;
+            }
+            if hardware.is_none()
+                && let Some((gpu, zones, seconds)) = hardware_demand
+            {
+                hardware =
+                    HardwareReader::start(gpu, zones, Duration::from_secs(u64::from(seconds)));
+            }
             let sample = if wants_metrics
                 && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
             {
@@ -503,6 +537,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             } else {
                 None
             };
+            let hardware_sample =
+                sample.and_then(|_| hardware.as_ref().map(HardwareReader::latest));
             for (id, running) in &mut state.running {
                 if errors.contains_key(id) {
                     continue;
@@ -535,7 +571,14 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         .map(|member| member.config.id)
                         .collect();
                     if !due.is_empty() {
-                        let json = serde_json::json!({ "ids": &due, "sample": sample });
+                        let json = serde_json::json!({
+                            "ids": &due,
+                            "sample": {
+                                "cpu": sample.cpu,
+                                "memory": sample.memory,
+                                "hardware": hardware_sample,
+                            }
+                        });
                         if running
                             .window
                             .eval(format!("window.__AETHER_METRICS__?.({json});"))

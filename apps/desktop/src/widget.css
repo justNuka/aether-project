@@ -48,3 +48,5 @@ body { font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
 .move-handle { top: 2px; left: 2px; cursor: move; }
 .resize-handle { right: 0; bottom: 0; cursor: nwse-resize; font-size: 15px; }
 .edit-error { position: absolute; left: 4px; bottom: 4px; color: white; font-size: 11px; background: #51203a; }
+
+.metric-detail[data-gpu="true"] { white-space: pre-line; font-size: clamp(8px, min(3.4cqw, 9cqh), 21px); overflow-wrap: anywhere; }
