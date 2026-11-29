@@ -1,0 +1,257 @@
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import type { messages } from "@/lib/i18n";
+import {
+  getWidgets, saveWidgets, widgetColors,
+  type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetLayout, type WidgetSnapshot,
+} from "@/lib/native";
+import { createClock, fitWidget, maxWidgets, nextWidgetId } from "@/lib/widget-layout";
+
+interface Props {
+  locale: "en" | "fr";
+  t: (typeof messages)[keyof typeof messages];
+  connected: boolean;
+}
+
+const modes: PreviewMode[] = ["desktop", "bottom", "normal", "alwaysOnTop"];
+const colors = { violet: "#7560aa", blue: "#3a80ad", green: "#31805a", neutral: "#62646e" };
+const inputClass = "min-w-0 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm";
+
+interface Drag {
+  id: number;
+  pointer: number;
+  startX: number;
+  startY: number;
+  scale: number;
+  original: WidgetConfig;
+  resize: boolean;
+}
+
+function LayoutEditor({ widget, monitor, t, onChange }: {
+  widget: WidgetConfig;
+  monitor: MonitorInfo;
+  t: Props["t"];
+  onChange: (next: WidgetConfig) => void;
+}) {
+  const canvas = useRef<HTMLDivElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const area = monitor.workArea;
+  const fitted = fitWidget(widget, monitor);
+  function start(event: PointerEvent<HTMLElement>, resize: boolean) {
+    if (event.button !== 0 || !canvas.current) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const scale = canvas.current.getBoundingClientRect().width / Math.max(1, area.width);
+    if (scale <= 0) return;
+    drag.current = {
+      id: widget.id, pointer: event.pointerId, startX: event.clientX, startY: event.clientY,
+      scale, original: fitted, resize,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function move(event: PointerEvent<HTMLElement>) {
+    const current = drag.current;
+    if (!current || current.pointer !== event.pointerId || current.id !== widget.id) return;
+    const dx = (event.clientX - current.startX) / current.scale;
+    const dy = (event.clientY - current.startY) / current.scale;
+    const original = current.original;
+    onChange(fitWidget(current.resize
+      ? { ...original, width: original.width + dx, height: original.height + dy }
+      : { ...original, x: original.x + dx, y: original.y + dy }, monitor));
+  }
+  function end() { drag.current = null; }
+  const percent = (value: number, total: number) => `${100 * value / Math.max(1, total)}%`;
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold">{t.layoutEditor}</h3>
+      <p className="text-xs text-muted-foreground">{t.layoutHelp}</p>
+      <div ref={canvas} className="relative overflow-hidden rounded-xl border border-border bg-[#202338]"
+        style={{ aspectRatio: `${Math.max(1, area.width)} / ${Math.max(1, area.height)}` }}>
+        <span className="absolute left-3 top-3 text-xs text-white/60">{monitor.device} · {area.width} × {area.height}</span>
+        <div className="absolute flex cursor-move touch-none select-none items-center justify-center rounded-md border border-white/40 text-white"
+          style={{ left: percent(fitted.x, area.width), top: percent(fitted.y, area.height),
+            width: percent(fitted.width, area.width), height: percent(fitted.height, area.height),
+            backgroundColor: colors[widget.color], opacity: widget.opacity / 100 }}
+          title={t.widgetDrag}
+          onPointerDown={(event) => start(event, false)}
+          onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
+          <span className="pointer-events-none overflow-hidden text-ellipsis whitespace-nowrap text-[clamp(8px,1.7vw,18px)] font-semibold">
+            {widget.hour24 ? "23:42" : "11:42 PM"}{widget.seconds ? ":08" : ""}
+          </span>
+          <span title={t.widgetResize} className="absolute bottom-0 right-0 size-4 cursor-nwse-resize touch-none rounded-tl border-l border-t border-white/80 bg-white/30"
+            onPointerDown={(event) => start(event, true)} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function WidgetManager({ locale, t, connected }: Props) {
+  const [snapshot, setSnapshot] = useState<WidgetSnapshot | null>(null);
+  const [layout, setLayout] = useState<WidgetLayout | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const reload = useCallback(async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const value = await getWidgets();
+      setSnapshot(value);
+      setLayout(value.layout);
+    } catch (reason) { setError(String(reason)); }
+    finally { setBusy(false); }
+  }, []);
+  useEffect(() => { if (connected) void reload(); }, [connected, reload]);
+
+  const widgets = layout?.widgets ?? [];
+  const monitors = snapshot?.monitors ?? [];
+  const primary = monitors.find((monitor) => monitor.primary) ?? monitors[0];
+  const widget = widgets.find((item) => item.id === selected) ?? widgets[0];
+  const monitor = monitors.find((item) => item.device === widget?.monitor) ?? primary;
+  const dirty = layout !== null && JSON.stringify(layout) !== JSON.stringify(snapshot?.layout);
+  const runtime = snapshot?.runtime.find((item) => item.id === widget?.id);
+
+  function change(next: WidgetConfig) {
+    setLayout((old) => old && ({ ...old, widgets: old.widgets.map((item) => item.id === next.id ? next : item) }));
+  }
+  function add(source?: WidgetConfig) {
+    if (!layout || !primary || widgets.length >= maxWidgets) return;
+    const id = nextWidgetId(widgets);
+    const target = source ? monitors.find((item) => item.device === source.monitor) ?? primary : primary;
+    const next = source ? fitWidget({ ...source, id, x: source.x + 24, y: source.y + 24 }, target)
+      : createClock(id, target, locale);
+    setLayout({ ...layout, widgets: [...widgets, next] });
+    setSelected(id);
+  }
+  function remove(id: number) {
+    setLayout((old) => old && ({ ...old, widgets: old.widgets.filter((item) => item.id !== id) }));
+  }
+  async function apply() {
+    if (!layout || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const value = await saveWidgets(layout);
+      setSnapshot(value);
+      setLayout(value.layout);
+    } catch (reason) { setError(String(reason)); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <Card aria-labelledby="widgets-heading">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="widgets-heading" className="font-semibold">{t.widgets}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{t.widgetsHelp}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={!connected || busy || dirty} onClick={() => void reload()}>{t.reloadWidgets}</Button>
+          <Button disabled={!connected || !layout || busy} onClick={() => void apply()}>{t.saveWidgets}</Button>
+        </div>
+      </div>
+      {error && <p role="alert" className="mt-3 break-words text-sm">{t.widgetError} ({error})</p>}
+      {!connected ? <p className="mt-4 text-sm text-muted-foreground">{t.preview}</p> :
+        !layout ? <p className="mt-4 text-sm text-muted-foreground">{busy ? t.checking : t.widgetError}</p> : (
+          <fieldset disabled={busy} className="mt-5 space-y-5">
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-4">
+              <div>
+                <p className="text-xs text-muted-foreground">{t.widgetCatalog}</p>
+                <p className="font-semibold">{t.clock}</p>
+                <p className="text-xs text-muted-foreground">{t.clockHelp}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{widgets.length}/{maxWidgets} · {t.widgetLimit}</p>
+              </div>
+              <Button disabled={!primary || widgets.length >= maxWidgets} onClick={() => add()}>{t.addClock}</Button>
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">{t.widgetList}</h3>
+                <span role="status" className="text-xs text-muted-foreground">{dirty ? t.unsavedWidgets : t.savedWidgets}</span>
+              </div>
+              {widgets.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">{t.emptyWidgets}</p> : (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {widgets.map((item) => (
+                    <Button key={item.id} variant={widget?.id === item.id ? "default" : "outline"} aria-pressed={widget?.id === item.id} onClick={() => setSelected(item.id)}>
+                      {t.clock} #{item.id}{!item.enabled ? ` · ${t.disabled}` : ""}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {widget && (
+              <div className="space-y-4 rounded-xl border border-border p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold">{t.editWidget} · {t.clock} #{widget.id}</h3>
+                    {runtime && <p className="text-xs text-muted-foreground">
+                      {runtime.placement ? t.widgetReady : t.widgetStopped}
+                      {runtime.placement && ` · ${t.monitorFallback}: ${runtime.placement.monitor}`}
+                    </p>}
+                    {runtime?.error && <p role="alert" className="text-xs">{t.widgetRuntimeError}: {runtime.error}</p>}
+                  </div>
+                  <div className="flex gap-2">
+                    <Button variant="outline" disabled={!primary || widgets.length >= maxWidgets} onClick={() => add(widget)}>{t.duplicateWidget}</Button>
+                    <Button variant="outline" onClick={() => remove(widget.id)}>{t.removeWidget}</Button>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={widget.enabled} onChange={(e) => change({ ...widget, enabled: e.target.checked })} />{t.widgetEnabled}
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="space-y-1 text-xs">{t.monitor}
+                    <select className={inputClass} value={widget.monitor} onChange={(e) => {
+                      const next = monitors.find((item) => item.device === e.target.value);
+                      if (next) change(fitWidget({ ...widget, monitor: next.device }, next));
+                    }}>
+                      {!monitors.some((item) => item.device === widget.monitor) && <option value={widget.monitor}>{widget.monitor} · {t.missingMonitor}</option>}
+                      {monitors.map((item) => <option key={item.device} value={item.device}>{item.device}{item.primary ? ` · ${t.primary}` : ""}</option>)}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">{t.previewMode}
+                    <select className={inputClass} value={widget.mode} onChange={(e) => change({ ...widget, mode: e.target.value as PreviewMode })}>
+                      {modes.map((mode) => <option key={mode} value={mode}>{t[mode]}</option>)}
+                    </select>
+                  </label>
+                </div>
+                {monitor && <LayoutEditor key={widget.id} widget={widget} monitor={monitor} t={t} onChange={change} />}
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {([["x", t.widgetX], ["y", t.widgetY], ["width", t.width], ["height", t.height]] as const).map(([key, label]) => (
+                    <label key={key} className="space-y-1 text-xs">{label}
+                      <input type="number" className={inputClass} value={widget[key]} min={key === "width" ? 160 : key === "height" ? 80 : 0}
+                        onChange={(e) => {
+                          if (monitor && Number.isFinite(e.target.valueAsNumber)) change(fitWidget({ ...widget, [key]: e.target.valueAsNumber }, monitor));
+                        }} />
+                    </label>
+                  ))}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="space-y-1 text-xs">{t.opacity} · {widget.opacity}%
+                    <input type="range" min="20" max="100" className="block w-full" value={widget.opacity} onChange={(e) => change({ ...widget, opacity: Number(e.target.value) })} />
+                  </label>
+                  <label className="space-y-1 text-xs">{t.widgetColor}
+                    <select className={inputClass} value={widget.color} onChange={(e) => change({ ...widget, color: e.target.value as WidgetConfig["color"] })}>
+                      {widgetColors.map((color) => <option key={color} value={color}>{t[color]}</option>)}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">{t.clockLocale}
+                    <select className={inputClass} value={widget.locale} onChange={(e) => change({ ...widget, locale: e.target.value as WidgetConfig["locale"] })}>
+                      <option value="fr">Français</option><option value="en">English</option>
+                    </select>
+                  </label>
+                  <div className="flex flex-col gap-2 text-sm">
+                    {([["hour24", t.clock24], ["seconds", t.clockSeconds], ["date", t.clockDate]] as const).map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-2">
+                        <input type="checkbox" checked={widget[key]} onChange={(e) => change({ ...widget, [key]: e.target.checked })} />{label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </fieldset>
+        )}
+    </Card>
+  );
+}

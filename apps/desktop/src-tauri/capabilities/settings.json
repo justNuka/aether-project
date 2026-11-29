@@ -1,11 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "Native diagnostics and opt-in local preview controls for settings only.",
+  "description": "Native diagnostics, preview and validated widget configuration controls for settings only.",
   "windows": ["settings"],
   "permissions": [
     "allow-get-foundation-status",
     "allow-get-desktop-diagnostics",
-    "allow-set-preview-surface"
+    "allow-set-preview-surface",
+    "allow-get-widgets",
+    "allow-save-widgets"
   ]
 }

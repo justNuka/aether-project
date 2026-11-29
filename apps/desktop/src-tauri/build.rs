@@ -4,6 +4,8 @@ fn main() {
             "get_foundation_status",
             "get_desktop_diagnostics",
             "set_preview_surface",
+            "get_widgets",
+            "save_widgets",
         ]));
     tauri_build::try_build(attributes).expect("failed to run Tauri build script");
 }

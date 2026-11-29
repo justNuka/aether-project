@@ -4,7 +4,7 @@
 
 Aether Desktop is a planned lightweight, modular desktop customization application for Windows, built with Rust, Tauri and modern web technologies. Aether Project is the monorepo for the application and its shared ecosystem.
 
-**Status:** 0.1.2 desktop integration experiment / pre-alpha. Windows integration is experimental; no public release is available.
+**Status:** 0.2.0 desktop integration experiment / pre-alpha. Windows integration is experimental; no public release is available.
 
 ## Vision
 
@@ -54,3 +54,7 @@ The application provides settings, local preferences, a notification-area tray, 
 ## License
 
 The intended direction is open source. The maintainer has not selected a license yet; public visibility does not grant permission to redistribute or modify the code beyond applicable GitHub terms and law. A license must be selected before the first software release.
+
+### Widget engine preview
+
+Add clocks from Settings > Widgets, select their screen, edit position/size in the layout diagram, and Save and apply. Up to six local clock instances with four display modes, color, opacity and date/time options. Enabled widgets restore on startup. This is the first 0.2.0 vertical slice; performance and Windows acceptance are pending.
