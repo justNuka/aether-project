@@ -1,7 +1,7 @@
 {
   "name": "aether-project",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "packageManager": "pnpm@10.11.0",
   "engines": {
     "node": ">=24 <25",

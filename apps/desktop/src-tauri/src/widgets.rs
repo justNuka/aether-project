@@ -503,7 +503,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             let hardware_members = state
                 .running
                 .iter()
-                .filter(|(id, _)| !errors.contains_key(id))
+                .filter(|(id, _)| !errors.contains_key(*id))
                 .flat_map(|(_, running)| &running.plan.members)
                 .map(|member| &member.config)
                 .filter(|config| matches!(config.kind, WidgetKind::Gpu | WidgetKind::Temperature));
@@ -526,11 +526,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             if hardware.is_none()
                 && let Some((gpu, zones, seconds)) = hardware_demand
             {
-                hardware = HardwareReader::start(
-                    gpu,
-                    zones,
-                    Duration::from_secs(u64::from(seconds)),
-                );
+                hardware =
+                    HardwareReader::start(gpu, zones, Duration::from_secs(u64::from(seconds)));
             }
             let sample = if wants_metrics
                 && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
@@ -540,7 +537,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             } else {
                 None
             };
-            let hardware_sample = sample.and_then(|_| hardware.as_ref().map(HardwareReader::latest));
+            let hardware_sample =
+                sample.and_then(|_| hardware.as_ref().map(HardwareReader::latest));
             for (id, running) in &mut state.running {
                 if errors.contains_key(id) {
                     continue;

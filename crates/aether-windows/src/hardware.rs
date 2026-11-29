@@ -12,9 +12,9 @@ use std::{
 };
 
 use windows_sys::Win32::System::Performance::{
-    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_FMT_NOCAP100, PDH_FMT_NOSCALE,
-    PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
-    PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_FMT_NOCAP100, PDH_FMT_NOSCALE, PDH_HCOUNTER,
+    PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+    PdhOpenQueryW,
 };
 
 const MAX_COUNTER_BYTES: usize = 4 * 1024 * 1024;
@@ -116,9 +116,8 @@ fn rows(counter: Option<PDH_HCOUNTER>) -> Option<CounterRows> {
         }
         // SAFETY: the provider returned this string within the owned buffer.
         // Limit reads to the returned byte range and a bounded name length.
-        let name = unsafe {
-            std::slice::from_raw_parts(item.szName, ((end - address) / 2).min(1024))
-        };
+        let name =
+            unsafe { std::slice::from_raw_parts(item.szName, ((end - address) / 2).min(1024)) };
         let Some(length) = name.iter().position(|unit| *unit == 0) else {
             continue;
         };
@@ -256,7 +255,10 @@ impl Adapter {
         };
         // SAFETY: documented ABI with an initialized writable output struct.
         let status = unsafe { D3DKMTOpenAdapterFromLuid(&mut data) };
-        (status >= 0 && data.handle != 0).then_some(Self(data.handle))
+        if status < 0 || data.handle == 0 {
+            return None;
+        }
+        Some(Self(data.handle))
     }
 
     fn performance(&self, physical_index: u32) -> Option<AdapterPerfData> {
@@ -330,15 +332,13 @@ impl GpuQuery {
             let celsius = f64::from(data.temperature) / 10.0;
             // Zero is commonly the unsupported/unpopulated driver value.
             if (0.1..=150.0).contains(&celsius) {
-                result.gpu_temperature = Some(
-                    result.gpu_temperature.map_or(celsius, |old| old.max(celsius)),
-                );
+                result.gpu_temperature =
+                    Some(result.gpu_temperature.map_or(celsius, |old| old.max(celsius)));
             }
             let mhz = data.memory_frequency as f64 / 1_000_000.0;
             if (1.0..=100_000.0).contains(&mhz) {
-                result.gpu_memory_mhz = Some(
-                    result.gpu_memory_mhz.map_or(mhz, |old| old.max(mhz)),
-                );
+                result.gpu_memory_mhz =
+                    Some(result.gpu_memory_mhz.map_or(mhz, |old| old.max(mhz)));
             }
         }
     }
