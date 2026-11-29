@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use aether_windows::{MonitorInfo, desktop_layer, metrics::SystemSampler};
+use aether_windows::{MonitorInfo, desktop_layer, focus::FocusWake, metrics::SystemSampler};
 use serde::Serialize;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
@@ -365,12 +365,21 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
         return;
     }
     let generation = state.generation;
+    let has_desktop = state.running.values().any(|surface| {
+        !surface.plan.editing && surface.plan.mode == PreviewMode::Desktop
+    });
     let app = app.clone();
     std::thread::spawn(move || {
+        let focus = FocusWake::new(has_desktop);
+        let mut interval = if has_desktop && !focus.active() {
+            Duration::from_millis(250)
+        } else {
+            Duration::from_secs(1)
+        };
         let mut sampler = SystemSampler::default();
         let mut last_sample: Option<Instant> = None;
         loop {
-            std::thread::sleep(Duration::from_millis(250));
+            focus.wait(interval);
             if desktop::is_shutting_down() {
                 break;
             }
@@ -381,7 +390,13 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             if state.generation != generation || desktop::is_shutting_down() {
                 break;
             }
-            let foreground = desktop_layer::desktop_is_foreground();
+            let foreground = has_desktop && desktop_layer::desktop_is_foreground();
+            // Preserve fast bounded retries during native transitions.
+            interval = if has_desktop && !focus.active() {
+                Duration::from_millis(250)
+            } else {
+                Duration::from_secs(1)
+            };
             let mut failed = Vec::new();
             let state = &mut *state;
             let errors = &state.errors;
@@ -471,7 +486,11 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         failed.push((*id, "widget recovery rejected".to_owned()));
                         continue;
                     }
-                    RecoveryAction::Present => {}
+                    RecoveryAction::Present => {
+                        if running.recovery.promotion_retry_at.is_none() {
+                            interval = Duration::from_millis(250);
+                        }
+                    }
                 }
                 if let Err(error) =
                     desktop::present_on_gui(&app, &running.window, running.plan.mode)
