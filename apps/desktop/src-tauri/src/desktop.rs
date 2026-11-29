@@ -207,7 +207,8 @@ fn watch_desktop(app: AppHandle, generation: u64) {
             let Ok(mut state) = gate.0.try_lock() else {
                 continue;
             };
-            if state.generation != generation || state.status.requested != Some(PreviewMode::Desktop)
+            if state.generation != generation
+                || state.status.requested != Some(PreviewMode::Desktop)
             {
                 break;
             }
