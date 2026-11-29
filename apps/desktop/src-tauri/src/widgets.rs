@@ -114,7 +114,15 @@ fn build_widget(
     let label = format!("widget-{}", NEXT_LABEL.fetch_add(1, Ordering::Relaxed));
     // Serialize trusted, validated built-in configuration only. No arbitrary
     // executable code or external URL is accepted from settings.
-    let json = serde_json::to_string(config).map_err(|error| error.to_string())?;
+    let json = serde_json::json!({
+        "kind": config.kind,
+        "locale": config.locale,
+        "opacity": config.opacity,
+        "color": config.color,
+        "hour24": config.hour24,
+        "seconds": config.seconds,
+        "date": config.date,
+    });
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("widget.html".into()))
         .initialization_script(format!("window.__AETHER_WIDGET__ = {json};"))
         .title("Aether Widget")
@@ -148,6 +156,8 @@ fn build_widget(
 
 fn destroy_widget(widget: &RunningWidget) -> Result<(), String> {
     if desktop::raw_handle(&widget.window).is_some_and(desktop_layer::is_owned_window) {
+        // Hide first so a failed destroy cannot leave an interactive overlay.
+        let _ = widget.window.hide();
         widget.window.destroy().map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -163,19 +173,19 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
         .map(|config| (config.id, config.clone()))
         .collect();
 
+    let errors = &mut state.errors;
     state.running.retain(|id, running| {
         let unchanged = desired.get(id).is_some_and(|config| {
             config == &running.config
                 && place(config, monitors).as_ref() == Some(&running.placement)
-                && desktop::raw_handle(&running.window)
-                    .is_some_and(desktop_layer::is_owned_window)
+                && desktop::raw_handle(&running.window).is_some_and(desktop_layer::is_owned_window)
         });
         if unchanged {
             running.attempts = 0;
             return true;
         }
         if let Err(error) = destroy_widget(running) {
-            state.errors.insert(*id, error);
+            errors.insert(*id, error);
             return true;
         }
         false
@@ -209,17 +219,21 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
 }
 
 fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
-    let runtime = state
+    // Include failed removals even if the saved layout no longer contains
+    // that ID, so the settings UI never silently hides a cleanup failure.
+    let ids: std::collections::BTreeSet<_> = state
         .layout
         .widgets
         .iter()
-        .map(|config| WidgetRuntime {
-            id: config.id,
-            placement: state
-                .running
-                .get(&config.id)
-                .map(|item| item.placement.clone()),
-            error: state.errors.get(&config.id).cloned(),
+        .map(|config| config.id)
+        .chain(state.errors.keys().copied())
+        .collect();
+    let runtime = ids
+        .into_iter()
+        .map(|id| WidgetRuntime {
+            id,
+            placement: state.running.get(&id).map(|item| item.placement.clone()),
+            error: state.errors.get(&id).cloned(),
         })
         .collect();
     WidgetSnapshot {
@@ -251,7 +265,11 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             }
             let foreground = desktop_layer::desktop_is_foreground();
             let mut failed = Vec::new();
+            let errors = &state.errors;
             for (id, running) in &mut state.running {
+                if errors.contains_key(id) {
+                    continue;
+                }
                 let Some(native) = desktop::raw_handle(&running.window)
                     .and_then(desktop_layer::inspect_preview)
                 else {
@@ -291,7 +309,9 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                 state.running.remove(&id);
                 state.errors.insert(id, error);
             }
-            if state.running.is_empty() {
+            if state.running.is_empty()
+                || state.running.keys().all(|id| state.errors.contains_key(id))
+            {
                 break;
             }
         }
@@ -329,10 +349,7 @@ pub fn restore_at_startup(app: AppHandle) {
 }
 
 #[tauri::command]
-pub async fn get_widgets(
-    app: AppHandle,
-    gate: State<'_, WidgetGate>,
-) -> Result<WidgetSnapshot, String> {
+pub async fn get_widgets(app: AppHandle, gate: State<'_, WidgetGate>) -> Result<WidgetSnapshot, String> {
     if desktop::is_shutting_down() {
         return Err("application is shutting down".into());
     }
@@ -379,4 +396,28 @@ pub fn shutdown(app: &AppHandle) {
         }
     }
     state.running.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_persistence_replaces_and_preserves_invalid_data() {
+        let root = std::env::temp_dir().join(format!(
+            "aether-widget-test-{}-{}",
+            std::process::id(),
+            NEXT_LABEL.fetch_add(1, Ordering::Relaxed)
+        ));
+        let path = root.join("widgets.json");
+        let layout = WidgetLayout::default();
+        assert_eq!(read_layout(&path).unwrap(), layout);
+        write_layout(&path, &layout).unwrap();
+        write_layout(&path, &layout).unwrap();
+        assert_eq!(read_layout(&path).unwrap(), layout);
+        fs::write(&path, b"invalid").unwrap();
+        assert!(read_layout(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"invalid");
+        fs::remove_dir_all(root).unwrap();
+    }
 }

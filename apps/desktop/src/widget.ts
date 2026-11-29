@@ -3,7 +3,7 @@ import "./widget.css";
 
 declare global {
   interface Window {
-    __AETHER_WIDGET__?: WidgetConfig;
+    __AETHER_WIDGET__?: Pick<WidgetConfig, "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date">;
   }
 }
 
@@ -15,6 +15,7 @@ const date = document.getElementById("date");
 if (config?.kind === "clock" && clock && time && date) {
   document.documentElement.lang = config.locale;
   clock.dataset.color = config.color;
+  clock.dataset.wide = config.seconds && !config.hour24 ? "full" : config.seconds || !config.hour24 ? "long" : "short";
   clock.style.opacity = String(config.opacity / 100);
   date.hidden = !config.date;
   clock.hidden = false;

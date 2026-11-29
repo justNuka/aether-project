@@ -77,7 +77,7 @@ function LayoutEditor({ widget, monitor, t, onChange }: {
           onPointerDown={(event) => start(event, false)}
           onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
           <span className="pointer-events-none overflow-hidden text-ellipsis whitespace-nowrap text-[clamp(8px,1.7vw,18px)] font-semibold">
-            {widget.hour24 ? "23:42" : "11:42 PM"}{widget.seconds ? ":08" : ""}
+            {widget.hour24 ? "23:42" : "11:42"}{widget.seconds ? ":08" : ""}{!widget.hour24 ? " PM" : ""}
           </span>
           <span title={t.widgetResize} className="absolute bottom-0 right-0 size-4 cursor-nwse-resize touch-none rounded-tl border-l border-t border-white/80 bg-white/30"
             onPointerDown={(event) => start(event, true)} />
@@ -153,6 +153,9 @@ export function WidgetManager({ locale, t, connected }: Props) {
         </div>
       </div>
       {error && <p role="alert" className="mt-3 break-words text-sm">{t.widgetError} ({error})</p>}
+      {snapshot?.runtime.filter((item) => item.error).map((item) => (
+        <p key={item.id} role="alert" className="mt-2 break-words text-xs">#{item.id} · {t.widgetRuntimeError}: {item.error}</p>
+      ))}
       {!connected ? <p className="mt-4 text-sm text-muted-foreground">{t.preview}</p> :
         !layout ? <p className="mt-4 text-sm text-muted-foreground">{busy ? t.checking : t.widgetError}</p> : (
           <fieldset disabled={busy} className="mt-5 space-y-5">

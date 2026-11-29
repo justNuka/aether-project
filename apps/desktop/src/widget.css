@@ -30,3 +30,6 @@ body { padding: 2px; font-family: "Segoe UI", system-ui, sans-serif; user-select
   white-space: nowrap;
 }
 #date { color: var(--sub); font-size: clamp(9px, min(5vw, 14vh), 36px); text-align: center; }
+
+#clock[data-wide="long"] #time { font-size: clamp(10px, min(10vw, 42vh), 112px); }
+#clock[data-wide="full"] #time { font-size: clamp(10px, min(8vw, 42vh), 112px); }
