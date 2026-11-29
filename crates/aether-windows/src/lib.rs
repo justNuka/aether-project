@@ -56,6 +56,9 @@ impl std::error::Error for MonitorError {}
 pub mod desktop_layer;
 
 #[cfg(windows)]
+pub mod metrics;
+
+#[cfg(windows)]
 mod monitors;
 
 #[cfg(windows)]

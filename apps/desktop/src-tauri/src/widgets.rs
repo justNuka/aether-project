@@ -8,10 +8,10 @@ use std::{
         Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use aether_windows::{MonitorInfo, desktop_layer};
+use aether_windows::{MonitorInfo, desktop_layer, metrics::SystemSampler};
 use serde::Serialize;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
@@ -20,7 +20,7 @@ use tauri::{
 
 use crate::{
     desktop::{self, PreviewMode},
-    widget_model::{MAX_FILE_BYTES, Placement, WidgetConfig, WidgetLayout, place},
+    widget_model::{MAX_FILE_BYTES, Placement, WidgetConfig, WidgetKind, WidgetLayout, place},
 };
 
 static NEXT_LABEL: AtomicU64 = AtomicU64::new(1);
@@ -31,6 +31,7 @@ struct RunningWidget {
     window: WebviewWindow,
     attempts: u8,
     last_foreground: Option<bool>,
+    last_metric: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -122,6 +123,7 @@ fn build_widget(
         "hour24": config.hour24,
         "seconds": config.seconds,
         "date": config.date,
+        "metricStyle": config.metric_style,
     });
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("widget.html".into()))
         .initialization_script(format!("window.__AETHER_WIDGET__ = {json};"))
@@ -208,6 +210,7 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
                         window,
                         attempts: 0,
                         last_foreground: None,
+                        last_metric: None,
                     },
                 );
             }
@@ -251,6 +254,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
     let generation = state.generation;
     let app = app.clone();
     std::thread::spawn(move || {
+        let mut sampler = SystemSampler::default();
+        let mut last_sample: Option<Instant> = None;
         loop {
             std::thread::sleep(Duration::from_millis(250));
             if desktop::is_shutting_down() {
@@ -267,6 +272,18 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             let mut failed = Vec::new();
             let state = &mut *state;
             let errors = &state.errors;
+            let now = Instant::now();
+            let wants_metrics = state.running.iter().any(|(id, running)| {
+                running.config.kind != WidgetKind::Clock && !errors.contains_key(id)
+            });
+            let sample = if wants_metrics
+                && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
+            {
+                last_sample = Some(now);
+                Some(sampler.sample())
+            } else {
+                None
+            };
             for (id, running) in &mut state.running {
                 if errors.contains_key(id) {
                     continue;
@@ -282,6 +299,21 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                 if running.last_foreground != desktop_foreground {
                     running.last_foreground = desktop_foreground;
                     running.attempts = 0;
+                }
+                if let Some(sample) = sample
+                    && running.config.kind != WidgetKind::Clock
+                    && running.last_metric.is_none_or(|last| {
+                        now.duration_since(last)
+                            >= Duration::from_secs(u64::from(running.config.refresh_seconds))
+                    })
+                {
+                    running.last_metric = Some(now);
+                    if let Ok(json) = serde_json::to_string(&sample) {
+                        // Numeric-only payload into the local bundled renderer.
+                        let _ = running.window.eval(format!(
+                            "window.__AETHER_METRICS__?.({json});"
+                        ));
+                    }
                 }
                 if !desktop::should_restore(native, desktop_foreground) {
                     running.attempts = 0;

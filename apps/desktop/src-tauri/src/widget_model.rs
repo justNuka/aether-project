@@ -12,6 +12,8 @@ pub const MAX_FILE_BYTES: u64 = 64 * 1024;
 #[serde(rename_all = "camelCase")]
 pub enum WidgetKind {
     Clock,
+    Cpu,
+    Ram,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +30,19 @@ pub enum WidgetColor {
 pub enum WidgetLocale {
     En,
     Fr,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MetricStyle {
+    #[default]
+    Graph,
+    Ring,
+    Bar,
+}
+
+fn default_refresh() -> u8 {
+    1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +63,10 @@ pub struct WidgetConfig {
     pub hour24: bool,
     pub seconds: bool,
     pub date: bool,
+    #[serde(default = "default_refresh")]
+    pub refresh_seconds: u8,
+    #[serde(default)]
+    pub metric_style: MetricStyle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +102,7 @@ impl WidgetLayout {
                 || !(160..=1600).contains(&widget.width)
                 || !(80..=900).contains(&widget.height)
                 || !(20..=100).contains(&widget.opacity)
+                || !matches!(widget.refresh_seconds, 1 | 2 | 5)
             {
                 return Err(format!("invalid widget configuration: {}", widget.id));
             }
@@ -146,6 +166,8 @@ mod tests {
             hour24: true,
             seconds: false,
             date: true,
+            refresh_seconds: 1,
+            metric_style: MetricStyle::Graph,
         }
     }
 
@@ -181,6 +203,24 @@ mod tests {
         let result = place(&clock(), &[monitor]).unwrap();
         assert_eq!((result.x, result.y), (-1220, 350));
         assert_eq!(result.monitor, "primary");
+    }
+
+    #[test]
+    fn legacy_clock_defaults_and_metric_validation() {
+        let mut value = serde_json::to_value(clock()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("refreshSeconds");
+        object.remove("metricStyle");
+        let mut widget: WidgetConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(widget.refresh_seconds, 1);
+        assert_eq!(widget.metric_style, MetricStyle::Graph);
+        widget.kind = WidgetKind::Cpu;
+        widget.refresh_seconds = 3;
+        let layout = WidgetLayout {
+            widgets: vec![widget],
+            ..WidgetLayout::default()
+        };
+        assert!(layout.validate().is_err());
     }
 
     #[test]
