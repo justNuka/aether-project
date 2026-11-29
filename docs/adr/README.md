@@ -7,3 +7,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0003 — Non-invasive shell integration](0003-shell-safety.md)
 - [0004 — Licensing and distribution](0004-licensing.md)
 - [0005 — Experimental desktop hosting](0005-desktop-preview.md)
+- [0006 — Independent desktop overlay](0006-independent-desktop-overlay.md)

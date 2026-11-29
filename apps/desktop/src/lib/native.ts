@@ -43,6 +43,7 @@ export interface PreviewStatus {
   effective: PreviewMode | null;
   fallbackReason: string | null;
   native: NativePreviewState | null;
+  desktopForeground: boolean | null;
 }
 
 export interface DesktopDiagnostics {
