@@ -109,6 +109,72 @@ pub struct WidgetSnapshot {
     runtime: Vec<WidgetRuntime>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkWidgets {
+    loaded: bool,
+    editing: bool,
+    individual_renderer: bool,
+    enabled_widgets: usize,
+    active_widgets: usize,
+    shown_widgets: usize,
+    click_through_widgets: usize,
+    live_surfaces: usize,
+    error_count: usize,
+    layout_fingerprint: String,
+}
+
+pub fn benchmark_snapshot(app: &AppHandle) -> Option<BenchmarkWidgets> {
+    let gate = app.state::<WidgetGate>();
+    let state = gate.0.try_lock().ok()?;
+    let mut report = BenchmarkWidgets {
+        loaded: state.loaded,
+        editing: state.editing,
+        individual_renderer: individual_renderer(),
+        enabled_widgets: state
+            .layout
+            .widgets
+            .iter()
+            .filter(|widget| widget.enabled)
+            .count(),
+        active_widgets: 0,
+        shown_widgets: 0,
+        click_through_widgets: 0,
+        live_surfaces: 0,
+        error_count: state.errors.len(),
+        layout_fingerprint: String::new(),
+    };
+    // Stable, non-cryptographic comparison token, not an authorization check.
+    // Do not export the layout, monitor names, or native handles.
+    let bytes = serde_json::to_vec(&state.layout).ok()?;
+    let hash = bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    });
+    report.layout_fingerprint = format!("{hash:016x}");
+    for running in state.running.values() {
+        let Some(native) =
+            desktop::raw_handle(&running.window).and_then(desktop_layer::inspect_preview)
+        else {
+            continue;
+        };
+        report.live_surfaces += 1;
+        let count = running
+            .plan
+            .members
+            .iter()
+            .filter(|member| !state.errors.contains_key(&member.config.id))
+            .count();
+        report.active_widgets += count;
+        if native.shown && native.visible && !native.minimized {
+            report.shown_widgets += count;
+        }
+        if native.click_through {
+            report.click_through_widgets += count;
+        }
+    }
+    Some(report)
+}
+
 fn layout_path(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
@@ -385,6 +451,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             }
             let gate = app.state::<WidgetGate>();
             let Ok(mut state) = gate.0.try_lock() else {
+                interval = Duration::from_millis(250);
                 continue;
             };
             if state.generation != generation || desktop::is_shutting_down() {
@@ -532,6 +599,7 @@ fn ensure_loaded(
         state.loaded = true;
         reconcile(app, state, monitors);
         start_watch(app, state);
+        crate::benchmark::mark_restore_attempt();
     }
     Ok(())
 }
@@ -548,6 +616,7 @@ pub fn restore_at_startup(app: AppHandle) {
         let monitors = aether_windows::enumerate_monitors().unwrap_or_default();
         if let Err(error) = ensure_loaded(&app, &mut state, &monitors) {
             eprintln!("widget layout could not be loaded: {error}");
+            crate::benchmark::mark_restore_attempt();
         }
     });
 }

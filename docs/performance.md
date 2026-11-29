@@ -42,3 +42,14 @@ Commit `19cdca939ede04fbec88dfe53978bb84c5d41218`, Windows 11 build 26300, Ryzen
 | 6 widgets, open | 16.185 | 217.535 | 233.721 | 380.706 | 0.176 | 0.586 | 13 | 12 |
 
 Closing settings coincided with 86.535 MiB lower private working set and three fewer WebView processes. Zero widgets/closed settings had no attributable WebView processes. The open/closed comparison is within 0.2.1, not an isolated comparison against 0.2.0. Repeat grouped versus individual using the same binary and identical widget layout, display modes, refresh cadence and settings state; record surface count and GPU usage separately. The zero-CPU observation is within measurement resolution, not a guarantee of zero work.
+
+## PR #15 exploratory A/B — 2026-11-29
+
+Release commit `b2fadf8ce4d39c596ed79116cf8786b23f7e0a43`, same Windows build and eight logical processors, 60 s settle / 120 s sampling / 1 s cadence. Six widgets and closed settings were declared, not independently verified. The first individual run had zero attributable WebViews (3.503 MiB total), so exclude it from the comparison. The repeated individual run had one missing memory sample and two fewer valid CPU intervals than expected; the grouped run had no missing memory samples.
+
+| Scenario | Host private WS MiB | WebView private WS MiB | Total private WS MiB | Total private bytes MiB | CPU mean % | CPU p95 % | Mean processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Individual repeat | 15.915 | 173.608 | 189.523 | 320.796 | 0.160 | 0.973 | 12.008 |
+| Grouped | 3.490 | 85.479 | 88.970 | 168.435 | 0.007 | 0 | 7 |
+
+The observed difference is 100.553 MiB private working set (53.1%) and 152.361 MiB private bytes (47.5%). These are exploratory, not a confirmed causal gain; actual visible widgets, surface count and identical layout/refresh behavior remain to be verified. Repeat using schema-2 benchmark diagnostics with identical layout fingerprints, explicit renderer, and actual counts; record GPU and restore-attempt timing separately. Keep the six-widget cap until functional and performance acceptance. CPU rounded to zero at P95 is not proof of zero work.

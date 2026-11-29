@@ -81,6 +81,9 @@ impl FocusWake {
             std::thread::sleep(duration);
             return;
         }
+        if CHANGED.with(|changed| changed.replace(false)) {
+            return;
+        }
         let deadline = Instant::now() + duration;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());

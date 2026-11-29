@@ -261,6 +261,7 @@ fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
             }
             let gate = app.state::<PreviewGate>();
             let Ok(mut state) = gate.0.try_lock() else {
+                interval = Duration::from_millis(250);
                 continue;
             };
             if is_shutting_down() || state.generation != generation {

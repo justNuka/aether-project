@@ -20,6 +20,9 @@ param(
     [string]$Commit = 'unknown',
     [string]$Notes = '',
     [string]$OutputDirectory = (Join-Path ([IO.Path]::GetTempPath()) 'AetherBenchmarks'),
+    [ValidateSet('Individual', 'Grouped', 'Unknown')][string]$Renderer = 'Unknown',
+    [switch]$IncludeGpu,
+    [switch]$AllowUnverified,
     [switch]$SelfTest
 )
 
@@ -85,6 +88,92 @@ function Get-MemoryMiB($Rows, [string]$Property) {
     return [Math]::Round([double](($Rows | Measure-Object -Property $Property -Sum).Sum) / 1MB, 3)
 }
 
+function Read-Runtime($Path, $Root) {
+    # The writer replaces the file atomically. Retry a brief sharing conflict.
+    $state = $null
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        try {
+            $state = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            break
+        } catch {
+            if ($attempt -lt 2) { Start-Sleep -Milliseconds 25 }
+        }
+    }
+    if ($null -eq $state) { return $null }
+    $created = ([DateTimeOffset]([datetime]$Root.CreationDate)).ToUnixTimeMilliseconds()
+    $now = ([DateTimeOffset]::UtcNow).ToUnixTimeMilliseconds()
+    if ($state.schemaVersion -ne 1 -or $state.processId -ne $Root.ProcessId -or
+        $state.startedUnixMs -lt ($created - 2000) -or $state.startedUnixMs -gt ($created + 30000) -or
+        $state.observedUnixMs -lt $state.startedUnixMs -or
+        $state.observedUnixMs -lt ($now - 8000) -or $state.observedUnixMs -gt ($now + 2000)) {
+        return $null
+    }
+    return $state
+}
+
+function Assert-Runtime($Runtime, [int]$ExpectedWidgets, [string]$ExpectedSettings, [string]$ExpectedRenderer) {
+    $w = $Runtime.widgets
+    if (-not $w.loaded -or $null -eq $Runtime.restoreAttemptMs -or $w.editing -or
+        $w.errorCount -ne 0 -or $Runtime.previewWindows -ne 0) {
+        throw 'Runtime not ready, editing, preview enabled or widget errors present. Correct the scenario before measuring.'
+    }
+    if ($w.activeWidgets -ne $w.enabledWidgets -or $w.shownWidgets -ne $w.enabledWidgets -or
+        $w.clickThroughWidgets -ne $w.enabledWidgets -or
+        ($w.enabledWidgets -gt 0 -and $w.liveSurfaces -lt 1)) {
+        throw "Widget mismatch: enabled=$($w.enabledWidgets), active=$($w.activeWidgets), shown=$($w.shownWidgets), click-through=$($w.clickThroughWidgets), surfaces=$($w.liveSurfaces)."
+    }
+    if ($ExpectedWidgets -ge 0 -and $w.enabledWidgets -ne $ExpectedWidgets) {
+        throw "Expected $ExpectedWidgets enabled widgets; runtime reports $($w.enabledWidgets)."
+    }
+    if (($ExpectedSettings -eq 'Closed' -and $Runtime.settingsWindow) -or
+        ($ExpectedSettings -eq 'Open' -and (-not $Runtime.settingsWindow -or -not $Runtime.settingsVisible))) {
+        throw "Settings state does not match $ExpectedSettings."
+    }
+    if (($ExpectedRenderer -eq 'Individual' -and -not $w.individualRenderer) -or
+        ($ExpectedRenderer -eq 'Grouped' -and $w.individualRenderer)) {
+        throw "Renderer does not match $ExpectedRenderer. Quit and relaunch with the appropriate environment."
+    }
+}
+
+function Get-RuntimeSignature($Runtime) {
+    return ('{0}:{1}:{2}:{3}:{4}:{5}:{6}' -f $Runtime.widgets.layoutFingerprint,
+        $Runtime.widgets.enabledWidgets, $Runtime.widgets.liveSurfaces,
+        $Runtime.widgets.individualRenderer, $Runtime.settingsWindow,
+        $Runtime.settingsVisible, $Runtime.restoreAttemptMs)
+}
+
+function Get-GpuSample($Tree) {
+    $ids = @{}
+    foreach ($process in $Tree) { $ids[[int]$process.ProcessId] = $true }
+    $engineSum = $null
+    $dedicated = $null
+    $shared = $null
+    try {
+        $counters = @(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Property Name, UtilizationPercentage)
+        $sum = 0.0
+        foreach ($counter in $counters) {
+            if ($counter.Name -match '^pid_(\d+)_' -and $ids.ContainsKey([int]$Matches[1])) {
+                $sum += [double]$counter.UtilizationPercentage
+            }
+        }
+        $engineSum = [Math]::Round($sum, 3)
+    } catch { <# provider unavailable: retain null #> }
+    try {
+        $counters = @(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -Property Name, DedicatedUsage, SharedUsage)
+        $d = 0.0
+        $s = 0.0
+        foreach ($counter in $counters) {
+            if ($counter.Name -match '^pid_(\d+)_' -and $ids.ContainsKey([int]$Matches[1])) {
+                $d += [double]$counter.DedicatedUsage
+                $s += [double]$counter.SharedUsage
+            }
+        }
+        $dedicated = [Math]::Round($d / 1MB, 3)
+        $shared = [Math]::Round($s / 1MB, 3)
+    } catch { <# provider unavailable: retain null #> }
+    return @{ EngineSum = $engineSum; DedicatedMiB = $dedicated; SharedMiB = $shared }
+}
+
 if ($SelfTest) {
     $now = [datetime]'2026-01-01T00:00:00'
     $root = [pscustomobject]@{ ProcessId = 1; ParentProcessId = 0; CreationDate = $now }
@@ -102,7 +191,23 @@ if ($SelfTest) {
     $memory = @([pscustomobject]@{ Bytes = 2MB }, [pscustomobject]@{ Bytes = 3MB })
     if ((Get-MemoryMiB $memory 'Bytes') -ne 5) { throw 'Memory self-test failed' }
     if ($null -ne (Get-MemoryMiB @([pscustomobject]@{ Bytes = $null }) 'Bytes')) { throw 'Missing memory self-test failed' }
-    Write-Host 'Benchmark calculation self-tests passed.'
+    $runtime = [pscustomobject]@{
+        restoreAttemptMs = 100; settingsWindow = $false; settingsVisible = $false; previewWindows = 0
+        widgets = [pscustomobject]@{
+            loaded = $true; editing = $false; errorCount = 0; enabledWidgets = 6
+            activeWidgets = 6; shownWidgets = 6; clickThroughWidgets = 6; liveSurfaces = 2
+            individualRenderer = $false; layoutFingerprint = 'sample'
+        }
+    }
+    Assert-Runtime $runtime 6 'Closed' 'Grouped'
+    $rejected = $false
+    try { Assert-Runtime $runtime 0 'Closed' 'Grouped' } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Runtime count validation self-test failed' }
+    $runtime.widgets.shownWidgets = 0
+    $rejected = $false
+    try { Assert-Runtime $runtime 6 'Closed' 'Grouped' } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Runtime shown validation self-test failed' }
+    Write-Host 'Benchmark calculation and scenario validation self-tests passed.'
     return
 }
 
@@ -124,6 +229,21 @@ $rootKey = Get-Identity $root
 Write-Host "Aether PID $($root.ProcessId). Settling for $SettleSeconds seconds; keep the scenario unchanged."
 if ($SettleSeconds -gt 0) { Start-Sleep -Seconds $SettleSeconds }
 
+$runtimePath = Join-Path $env:APPDATA 'com.aetherproject.desktop\benchmark-state.json'
+$runtime = Read-Runtime $runtimePath $root
+$runtimeVerified = $null -ne $runtime
+if (-not $runtimeVerified -and -not $AllowUnverified) {
+    throw 'No fresh runtime diagnostics. Quit Aether and relaunch with $env:AETHER_BENCHMARK = "1". For older builds only, use -AllowUnverified.'
+}
+$signature = $null
+if ($runtimeVerified) {
+    Assert-Runtime $runtime $WidgetCount $SettingsState $Renderer
+    $signature = Get-RuntimeSignature $runtime
+    Write-Host "Verified: $($runtime.widgets.enabledWidgets) widgets, $($runtime.widgets.liveSurfaces) native surfaces."
+} else {
+    Write-Warning 'Unverified runtime: widget count, settings and renderer are declarations only.'
+}
+
 $rows = [System.Collections.Generic.List[object]]::new()
 $previous = @{}
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -134,6 +254,14 @@ do {
     $currentRoot = @($processes | Where-Object { $_.ProcessId -eq $root.ProcessId })
     if ($currentRoot.Count -ne 1 -or (Get-Identity $currentRoot[0]) -ne $rootKey) {
         throw 'Aether exited or restarted during the measurement; repeat the scenario.'
+    }
+    if ($runtimeVerified) {
+        $runtime = Read-Runtime $runtimePath $currentRoot[0]
+        if ($null -eq $runtime) { throw 'Runtime diagnostics became stale or unavailable; repeat the benchmark.' }
+        Assert-Runtime $runtime $WidgetCount $SettingsState $Renderer
+        if ((Get-RuntimeSignature $runtime) -ne $signature) {
+            throw 'Runtime layout, surface count or settings state changed during the measurement.'
+        }
     }
     $tree = @(Get-Tree $processes $currentRoot[0])
     $perf = @{}
@@ -171,6 +299,13 @@ do {
     $otherRows = @($details | Where-Object Kind -eq 'Other')
     $cpu = if ($current.Count -eq $tree.Count) { Get-NormalizedCpu $previous $current $logical } else { $null }
     $previous = if ($current.Count -eq $tree.Count) { $current } else { @{} }
+    if ($WidgetCount -gt 0 -and $webRows.Count -eq 0) {
+        throw 'No attributable WebView2 processes despite a nonzero declared widget count. Verify the widgets are rendered and retry.'
+    }
+    $gpu = @{ EngineSum = $null; DedicatedMiB = $null; SharedMiB = $null }
+    if ($IncludeGpu -and $current.Count -eq $tree.Count) {
+        $gpu = Get-GpuSample $tree
+    }
     $rows.Add([pscustomobject][ordered]@{
         Sample = $sampleNumber
         ElapsedSeconds = [Math]::Round($clock.Elapsed.TotalSeconds, 3)
@@ -186,6 +321,11 @@ do {
         WebViewPrivateBytesMiB = Get-MemoryMiB $webRows 'PrivateBytes'
         TotalPrivateBytesMiB = Get-MemoryMiB $details 'PrivateBytes'
         CpuPercent = $cpu
+        ActiveWidgets = if ($runtimeVerified) { $runtime.widgets.activeWidgets } else { $null }
+        NativeSurfaces = if ($runtimeVerified) { $runtime.widgets.liveSurfaces } else { $null }
+        GpuEnginePercentSum = $gpu.EngineSum
+        GpuDedicatedMiB = $gpu.DedicatedMiB
+        GpuSharedMiB = $gpu.SharedMiB
     })
     $sampleNumber++
     if ($clock.Elapsed.TotalSeconds -ge $DurationSeconds) { break }
@@ -195,7 +335,15 @@ do {
 } while ($true)
 
 $summary = [ordered]@{
-    SchemaVersion = 1
+    SchemaVersion = 2
+    RuntimeVerified = $runtimeVerified
+    Renderer = if ($runtimeVerified) { if ($runtime.widgets.individualRenderer) { 'Individual' } else { 'Grouped' } } else { $Renderer }
+    ObservedWidgets = if ($runtimeVerified) { $runtime.widgets.activeWidgets } else { $null }
+    ObservedSurfaces = if ($runtimeVerified) { $runtime.widgets.liveSurfaces } else { $null }
+    LayoutFingerprint = if ($runtimeVerified) { $runtime.widgets.layoutFingerprint } else { $null }
+    RestoreAttemptMs = if ($runtimeVerified) { $runtime.restoreAttemptMs } else { $null }
+    GpuRequested = [bool]$IncludeGpu
+    GpuAttribution = 'Sum of descendant PID engine percentages (can exceed 100%) and per-process dedicated/shared usage (may double count shared allocations); DWM excluded; unavailable counters are null.'
     StartedUtc = $startedUtc
     Scenario = $Scenario
     Commit = $Commit
@@ -216,7 +364,7 @@ $summary = [ordered]@{
     Attribution = 'Current descendants only; shared or reparented WebView processes may be omitted. CPU samples with churn/missing counters excluded.'
     Metrics = [ordered]@{}
 }
-foreach ($column in @('ProcessCount', 'WebViewProcessCount', 'HostPrivateWorkingSetMiB', 'WebViewPrivateWorkingSetMiB', 'TotalPrivateWorkingSetMiB', 'HostPrivateBytesMiB', 'WebViewPrivateBytesMiB', 'TotalPrivateBytesMiB', 'CpuPercent')) {
+foreach ($column in @('ProcessCount', 'WebViewProcessCount', 'HostPrivateWorkingSetMiB', 'WebViewPrivateWorkingSetMiB', 'TotalPrivateWorkingSetMiB', 'HostPrivateBytesMiB', 'WebViewPrivateBytesMiB', 'TotalPrivateBytesMiB', 'CpuPercent', 'ActiveWidgets', 'NativeSurfaces', 'GpuEnginePercentSum', 'GpuDedicatedMiB', 'GpuSharedMiB')) {
     $summary.Metrics[$column] = Get-Statistics @($rows | ForEach-Object { $_.$column })
 }
 
