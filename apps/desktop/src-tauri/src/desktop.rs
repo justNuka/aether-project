@@ -171,14 +171,16 @@ fn present_on_gui(
     window: &WebviewWindow,
     mode: PreviewMode,
 ) -> Result<(), String> {
-    let order = match mode {
-        PreviewMode::Desktop | PreviewMode::Bottom => PreviewOrder::Bottom,
-        PreviewMode::Normal => PreviewOrder::Normal,
-        PreviewMode::AlwaysOnTop => PreviewOrder::Top,
-    };
     let (sender, receiver) = mpsc::sync_channel(1);
     let window = window.clone();
     app.run_on_main_thread(move || {
+        // Recheck on the GUI thread, not from a stale worker observation.
+        let order = match mode {
+            PreviewMode::Desktop if desktop_layer::desktop_is_foreground() => PreviewOrder::Top,
+            PreviewMode::Desktop | PreviewMode::Bottom => PreviewOrder::Bottom,
+            PreviewMode::Normal => PreviewOrder::Normal,
+            PreviewMode::AlwaysOnTop => PreviewOrder::Top,
+        };
         let result = raw_handle(&window)
             .ok_or_else(|| "invalidWindow".to_owned())
             .and_then(|handle| {
@@ -222,19 +224,25 @@ fn activate(app: &AppHandle, state: &mut PreviewState, mode: PreviewMode) -> Res
     Ok(())
 }
 
-fn should_restore(native: NativePreviewState, desktop_entered: bool) -> bool {
-    native.minimized || !native.shown || desktop_entered
+fn should_restore(native: NativePreviewState, desktop_foreground: Option<bool>) -> bool {
+    native.minimized
+        || !native.shown
+        || desktop_foreground.is_some_and(|foreground| native.topmost != foreground)
 }
 
-// Restore the preview only when necessary. Desktop uses the same bottom
-// Z-order as Background, plus a best-effort desktop foreground transition
-// signal to reassert its Z-order after Show desktop without activating it.
-fn watch_preview(app: AppHandle, generation: u64) {
+// Desktop is temporarily topmost only while the shell desktop has focus.
+// A short, bounded polling interval limits overlap with newly focused apps.
+// Other modes retain their existing recovery cadence.
+fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
     std::thread::spawn(move || {
-        let mut was_desktop_foreground = false;
+        let interval = if requested == PreviewMode::Desktop {
+            Duration::from_millis(250)
+        } else {
+            Duration::from_secs(1)
+        };
         let mut last_observation = None;
         loop {
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(interval);
             if is_shutting_down() {
                 break;
             }
@@ -248,11 +256,8 @@ fn watch_preview(app: AppHandle, generation: u64) {
             let Some(mode) = state.status.requested else {
                 break;
             };
-            let desktop_foreground =
-                mode == PreviewMode::Desktop && desktop_layer::desktop_is_foreground();
-            let desktop_entered = desktop_foreground && !was_desktop_foreground;
-            was_desktop_foreground = desktop_foreground;
             let status = snapshot(&state);
+            let desktop_foreground = status.desktop_foreground;
             let Some(native) = status.native else {
                 if state.recovery_attempted {
                     state.status.fallback_reason = Some("recoveryFailed".to_owned());
@@ -273,20 +278,24 @@ fn watch_preview(app: AppHandle, generation: u64) {
                     native.visible,
                     native.minimized,
                     native.shown,
+                    native.topmost,
                 );
                 if last_observation != Some(observation) {
                     eprintln!(
-                        "desktop state (foreground, visible, minimized, shown): {observation:?}"
+                        "desktop state (foreground, visible, minimized, shown, topmost): {observation:?}"
                     );
                     last_observation = Some(observation);
                 }
             }
 
-            if should_restore(native, desktop_entered)
+            if should_restore(native, desktop_foreground)
                 && let (Some(window), Some(effective)) = (&state.window, status.effective)
                 && let Err(error) = present_on_gui(&app, window, effective)
             {
                 eprintln!("preview restore failed: {error}");
+                if mode == PreviewMode::Desktop {
+                    let _ = remove_window(&mut state);
+                }
                 state.status.fallback_reason = Some("recoveryFailed".to_owned());
                 break;
             }
@@ -360,7 +369,7 @@ pub async fn set_preview_surface(
     }
     state.recovery_attempted = false;
     activate(&app, &mut state, mode)?;
-    watch_preview(app, state.generation);
+    watch_preview(app, state.generation, mode);
     Ok(snapshot(&state))
 }
 
@@ -389,29 +398,38 @@ mod tests {
     }
 
     #[test]
-    fn healthy_preview_is_not_reordered_until_desktop_entry() {
+    fn desktop_topmost_is_scoped_to_shell_focus() {
         let native = NativePreviewState {
             visible: true,
             minimized: false,
             click_through: true,
             attached: false,
             shown: true,
+            topmost: false,
         };
-        assert!(!should_restore(native, false));
-        assert!(should_restore(native, true));
+        assert!(!should_restore(native, None));
+        assert!(!should_restore(native, Some(false)));
+        assert!(should_restore(native, Some(true)));
+        let raised = NativePreviewState {
+            topmost: true,
+            ..native
+        };
+        assert!(!should_restore(raised, Some(true)));
+        assert!(should_restore(raised, Some(false)));
+        assert!(!should_restore(raised, None));
         assert!(should_restore(
             NativePreviewState {
                 minimized: true,
                 ..native
             },
-            false
+            None
         ));
         assert!(should_restore(
             NativePreviewState {
                 shown: false,
                 ..native
             },
-            false
+            None
         ));
     }
 
