@@ -51,3 +51,7 @@ Start with `pnpm dev`. Verify that the settings window opens, the native engine 
 ## Conventions
 
 English code/docs, TypeScript strict mode, Rust 2024, stable supported dependencies and small PRs. Localized interface English/French, accessible keyboard navigation and reduced-motion support. Windows CI validates compilation and automated checks; real Windows sessions are required for desktop behavior. No secrets in public PR workflows.
+
+### Desktop hosting regression (Wallpaper Engine)
+
+Test the Desktop mode first with the existing wallpaper software running, then after fully exiting that software (not just pausing its animation). Disable and re-enable the preview between tests. Record the effective mode, fallback reason, native attached/visible flags and terminal activation logs in both cases. A native visibility flag does not prove that the preview is actually composited above the wallpaper. The settings window must retain focus while waiting for at least ten seconds. Reopen the wallpaper software after testing. Never force a shell host or modify a third-party window to obtain compatibility.
