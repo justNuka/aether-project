@@ -218,7 +218,11 @@ fn show_independent(
 ) -> Result<(), String> {
     state.window = Some(build_preview(app, mode)?);
     let window = state.window.as_ref().expect("preview exists");
-    if let Err(error) = present_on_gui(app, window, mode) {
+    let result = window
+        .show()
+        .map_err(|error| error.to_string())
+        .and_then(|()| present_on_gui(app, window, mode));
+    if let Err(error) = result {
         remove_window(state)?;
         return Err(error);
     }
@@ -256,7 +260,9 @@ fn activate(app: &AppHandle, state: &mut PreviewState, mode: PreviewMode) -> Res
                     let native = raw_handle(window)
                         .and_then(|handle| desktop_layer::inspect_preview(handle, Some(host)));
                     match native {
-                        Some(native) if native.attached && native.visible && !native.minimized => {
+                        Some(native)
+                            if native.attached && native.visible && !native.minimized =>
+                        {
                             Ok(())
                         }
                         Some(native) if !native.attached => Err("attachmentLost".to_owned()),
