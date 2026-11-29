@@ -35,6 +35,7 @@ export interface NativePreviewState {
   clickThrough: boolean;
   attached: boolean;
   shown: boolean;
+  topmost: boolean;
 }
 
 export interface PreviewStatus {

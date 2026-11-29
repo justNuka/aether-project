@@ -152,6 +152,7 @@ export function DesktopDiagnostics({ t, connected }: Props) {
               {([
                 [t.nativeVisible, data.preview.native.visible],
                 [t.nativeMinimized, data.preview.native.minimized],
+                [t.nativeTopmost, data.preview.native.topmost],
                 [t.nativeAttached, data.preview.native.attached],
                 [t.nativeClickThrough, data.preview.native.clickThrough],
               ] as const).map(([label, value]) => (

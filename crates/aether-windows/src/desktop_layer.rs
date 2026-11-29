@@ -7,7 +7,7 @@ use windows_sys::Win32::{
         GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetParent, GetShellWindow,
         GetWindowLongPtrW, GetWindowThreadProcessId, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
         IsIconic, IsWindow, IsWindowVisible, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SetWindowPos, ShowWindow, WS_CHILD, WS_EX_TRANSPARENT, WS_VISIBLE,
+        SWP_NOSIZE, SetWindowPos, ShowWindow, WS_CHILD, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_VISIBLE,
     },
 };
 
@@ -61,6 +61,7 @@ pub struct NativePreviewState {
     pub click_through: bool,
     pub attached: bool,
     pub shown: bool,
+    pub topmost: bool,
 }
 
 pub fn inspect_preview(handle: isize) -> Option<NativePreviewState> {
@@ -71,17 +72,19 @@ pub fn inspect_preview(handle: isize) -> Option<NativePreviewState> {
     // SAFETY: read-only queries of the validated Aether-owned window.
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let extended_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let parent = GetParent(hwnd);
         let shell_pid = process_id(GetShellWindow());
         Some(NativePreviewState {
             visible: IsWindowVisible(hwnd) != 0,
             minimized: IsIconic(hwnd) != 0,
-            click_through: GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT as isize != 0,
+            click_through: extended_style & WS_EX_TRANSPARENT as isize != 0,
             attached: style & WS_CHILD as isize != 0
                 && !parent.is_null()
                 && shell_pid != 0
                 && process_id(parent) == shell_pid,
             shown: style & WS_VISIBLE as isize != 0,
+            topmost: extended_style & WS_EX_TOPMOST as isize != 0,
         })
     }
 }
@@ -106,7 +109,7 @@ pub fn present_preview(handle: isize, order: PreviewOrder) -> Result<(), &'stati
     };
     // SAFETY: only the validated Aether preview is shown/reordered.
     unsafe {
-        // A healthy window only needs its Z-order reasserted on desktop entry.
+        // A healthy window only needs its Z-order adjusted.
         if IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
