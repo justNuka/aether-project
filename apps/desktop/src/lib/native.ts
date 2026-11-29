@@ -64,9 +64,14 @@ export function setPreviewSurface(enabled: boolean, mode: PreviewMode): Promise<
 export const widgetColors = ["violet", "blue", "green", "neutral"] as const;
 export type WidgetColor = (typeof widgetColors)[number];
 
+export const widgetKinds = ["clock", "cpu", "ram"] as const;
+export type WidgetKind = (typeof widgetKinds)[number];
+export const metricStyles = ["graph", "ring", "bar"] as const;
+export type MetricStyle = (typeof metricStyles)[number];
+
 export interface WidgetConfig {
   id: number;
-  kind: "clock";
+  kind: WidgetKind;
   enabled: boolean;
   monitor: string;
   x: number;
@@ -80,6 +85,8 @@ export interface WidgetConfig {
   hour24: boolean;
   seconds: boolean;
   date: boolean;
+  refreshSeconds: 1 | 2 | 5;
+  metricStyle: MetricStyle;
 }
 
 export interface WidgetLayout {
@@ -103,6 +110,7 @@ export interface WidgetRuntime {
 
 export interface WidgetSnapshot {
   layout: WidgetLayout;
+  editing: boolean;
   monitors: MonitorInfo[];
   runtime: WidgetRuntime[];
 }
@@ -113,4 +121,8 @@ export function getWidgets(): Promise<WidgetSnapshot> {
 
 export function saveWidgets(layout: WidgetLayout): Promise<WidgetSnapshot> {
   return invoke<WidgetSnapshot>("save_widgets", { layout });
+}
+
+export function editWidgets(editing: boolean, commit = false, snap = true): Promise<WidgetSnapshot> {
+  return invoke<WidgetSnapshot>("edit_widgets", { editing, commit, snap });
 }

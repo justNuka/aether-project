@@ -9,7 +9,16 @@
     <main id="clock" hidden>
       <div id="time"></div>
       <div id="date"></div>
+      <div id="metric" hidden>
+        <div id="metric-label"></div>
+        <div id="metric-value">—</div>
+        <svg id="metric-graph" viewBox="0 0 100 30" preserveAspectRatio="none" hidden><polyline id="metric-line" fill="none" vector-effect="non-scaling-stroke" /></svg>
+        <div id="metric-ring" hidden></div>
+        <div id="metric-bar" hidden><div id="metric-fill"></div></div>
+        <div id="metric-detail"></div>
+      </div>
     </main>
+    <div id="edit-layer" hidden><button id="move-handle" type="button"></button><button id="resize-handle" type="button" aria-label="Resize">↘</button><span id="edit-error" role="alert"></span></div>
     <script type="module" src="/src/widget.ts"></script>
   </body>
 </html>

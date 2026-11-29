@@ -154,11 +154,17 @@ fn build_widget(
         .and_then(|()| window.set_ignore_cursor_events(!editing))
         .and_then(|()| window.show())
         .map_err(|error| error.to_string())
-        .and_then(|()| desktop::present_on_gui(
-            app,
-            &window,
-            if editing { PreviewMode::AlwaysOnTop } else { config.mode },
-        ));
+        .and_then(|()| {
+            desktop::present_on_gui(
+                app,
+                &window,
+                if editing {
+                    PreviewMode::AlwaysOnTop
+                } else {
+                    config.mode
+                },
+            )
+        });
     if let Err(error) = result {
         let _ = window.destroy();
         return Err(error);
@@ -177,7 +183,7 @@ fn destroy_widget(widget: &RunningWidget) -> Result<(), String> {
 }
 
 fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo]) {
-    state.errors.clear();
+    let previous_errors = std::mem::take(&mut state.errors);
     let desired: BTreeMap<_, _> = state
         .layout
         .widgets
@@ -190,7 +196,8 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
     let errors = &mut state.errors;
     state.running.retain(|id, running| {
         let unchanged = desired.get(id).is_some_and(|config| {
-            editing == running.editing
+            !previous_errors.contains_key(id)
+                && editing == running.editing
                 && config == &running.config
                 && place(config, monitors).as_ref() == Some(&running.placement)
                 && desktop::raw_handle(&running.window).is_some_and(desktop_layer::is_owned_window)
@@ -459,7 +466,7 @@ pub fn drag_widget(
     }
     drop(state);
     if resize {
-        window.start_resize_dragging(tauri::window::ResizeDirection::SouthEast)
+        window.start_resize_dragging(tauri_runtime::ResizeDirection::SouthEast)
     } else {
         window.start_dragging()
     }
@@ -479,7 +486,10 @@ fn edited_layout(
         if !running.editing || state.errors.contains_key(&config.id) {
             continue;
         }
-        let position = running.window.outer_position().map_err(|error| error.to_string())?;
+        let position = running
+            .window
+            .outer_position()
+            .map_err(|error| error.to_string())?;
         let size = running.window.inner_size().map_err(|error| error.to_string())?;
         if position.x == running.placement.x
             && position.y == running.placement.y
@@ -546,6 +556,12 @@ pub async fn edit_widgets(
     if !editing {
         finish_edit(&app, &mut state, &monitors, commit, snap)?;
     } else if !state.editing {
+        if !app
+            .get_webview_window("settings")
+            .is_some_and(|window| window.is_visible().unwrap_or(false))
+        {
+            return Err("settings window is not visible".into());
+        }
         if monitors.is_empty() {
             return Err("no monitor available".into());
         }

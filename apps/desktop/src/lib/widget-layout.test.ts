@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MonitorInfo } from "./native";
-import { createClock, fitWidget, nextWidgetId } from "./widget-layout";
+import { createClock, createWidget, fitWidget, nextWidgetId } from "./widget-layout";
 
 const monitor: MonitorInfo = {
   device: "display", primary: true,
@@ -22,6 +22,10 @@ describe("widget layout", () => {
     expect(fitted.width).toBe(1000);
     expect(fitted.x).toBe(0);
     expect(fitted.y).toBe(0);
+  });
+  it("creates distinct metric defaults", () => {
+    expect(createWidget(1, monitor, "fr", "cpu").metricStyle).toBe("graph");
+    expect(createWidget(2, monitor, "fr", "ram").metricStyle).toBe("ring");
   });
   it("finds an unused bounded identifier", () => {
     expect(nextWidgetId([createClock(1, monitor, "fr"), createClock(3, monitor, "fr")])).toBe(2);

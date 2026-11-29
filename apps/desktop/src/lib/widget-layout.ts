@@ -1,4 +1,4 @@
-import type { MonitorInfo, WidgetConfig } from "./native";
+import type { MonitorInfo, WidgetConfig, WidgetKind } from "./native";
 
 export const maxWidgets = 6;
 
@@ -21,13 +21,18 @@ export function fitWidget(widget: WidgetConfig, monitor: MonitorInfo): WidgetCon
   };
 }
 
-export function createClock(id: number, monitor: MonitorInfo, locale: "en" | "fr"): WidgetConfig {
+export function createWidget(id: number, monitor: MonitorInfo, locale: "en" | "fr", kind: WidgetKind): WidgetConfig {
   return fitWidget({
-    id, kind: "clock", enabled: true, monitor: monitor.device,
+    id, kind, enabled: true, monitor: monitor.device,
     x: Math.max(0, monitor.workArea.width - 324), y: 24,
     width: 300, height: 150, mode: "desktop", opacity: 85,
-    color: "violet", locale, hour24: true, seconds: false, date: true,
+    color: kind === "ram" ? "blue" : "violet", locale, hour24: true, seconds: false, date: true,
+    refreshSeconds: 1, metricStyle: kind === "ram" ? "ring" : "graph",
   }, monitor);
+}
+
+export function createClock(id: number, monitor: MonitorInfo, locale: "en" | "fr"): WidgetConfig {
+  return createWidget(id, monitor, locale, "clock");
 }
 
 export function nextWidgetId(widgets: WidgetConfig[]) {
