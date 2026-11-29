@@ -13,3 +13,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0009 — Release and recreate settings](0009-settings-webview-lifecycle.md)
 - [0010 — Bounded grouped widget surfaces](0010-grouped-widget-surfaces.md)
 - [0011 — Foreground events and benchmark validation](0011-foreground-events-and-benchmark-validation.md)
+- [0012 — Twenty configured widgets](0012-twenty-widget-capacity.md)
