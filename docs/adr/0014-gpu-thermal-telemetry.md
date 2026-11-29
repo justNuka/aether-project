@@ -1,6 +1,6 @@
 # ADR 0014 — GPU and thermal telemetry
 
-Status: Proposed; Windows build and real-hardware validation pending.
+Status: Accepted for the maintainer's tested configuration; broader hardware support and matched overhead measurements pending.
 
 ## Sources and semantics
 
@@ -26,3 +26,7 @@ Reuse local widget renderer, grouped surfaces, the existing 20-widget cap, confi
 ## Acceptance
 
 Compare GPU usage and dedicated/shared memory with Task Manager, accounting for multi-adapter aggregation and counter cadence; compare temperature and memory clock with trusted existing hardware tooling on the same adapter/workload. Test on supported and unsupported hardware, idle and load, standard account, FR and EN, multiple GPUs if available, 1/2/5 s refresh, all styles, save/restart and disable/re-enable, rapid edit, focus/Win+D, and no hardware widgets. Check the worker stops and old samples clear on failure or reconfiguration. Benchmark identical six- and twenty-widget layouts with and without GPU/thermal demand. Check provider failures, memory/power overhead and sleep/resume. No measured overhead or complete sensor support claimed yet.
+
+## Acceptance — 2026-11-29
+
+Maintainer reported 11/12 functional checks passed after PR #20 compilation fix. GPU utilization matched Task Manager in the reported test, dedicated/shared memory, memory clock and GPU temperature worked; styles, refresh, presets, Win+D/editing, persistence and disable passed. Windows thermal zones displayed unavailable. Follow-up WMI ACPI query returned WBEM_E_NOT_SUPPORTED (0x8004100c); formatted and raw ThermalZoneInformation CIM classes existed but both returned zero instances. This supports marking thermal zones N/A on this machine (not proof that PDH works on a machine with actual thermal-zone readings). No CPU package sensor support claimed. Verified six-widget hardware benchmark documented in docs/performance.md.

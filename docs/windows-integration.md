@@ -15,6 +15,7 @@ The 0.1.0 prototype uses EnumDisplayMonitors and GetMonitorInfoW for read-only d
 | Media | GlobalSystemMediaTransportControlsSessionManager | Capability detection, no account dependency |
 | Audio | Core Audio interfaces | COM apartment ownership and event cleanup |
 | System metrics | PDH / documented system APIs | Adaptive, low-rate polling only where necessary |
+| Local network and storage | GetIfTable2 / FreeMibTable; GetLogicalDrives / GetDriveTypeW / GetDiskFreeSpaceExW; PDH LogicalDisk | Read-only, no packet capture; explicit interface/volume selection, see ADR 0015 |
 
 These are candidates. Prefer supported documented behavior; undocumented Progman/WorkerW parenting and taskbar window-class manipulation are experimental, not assumptions. Do not ship an integration that depends on unsupported behavior without an ADR, fallback and compatibility tests. No Explorer injection or system binary patches.
 

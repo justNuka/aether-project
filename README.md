@@ -57,7 +57,7 @@ The intended direction is open source. The maintainer has not selected a license
 
 ### Widget engine preview
 
-Add clocks from Settings > Widgets, select their screen, edit position/size in the layout diagram, and Save and apply. Up to 20 local clock, CPU, RAM, GPU or temperature instances with four display modes, color, opacity and date/time options. Enabled widgets restore on startup. Clocks, CPU/RAM and direct desktop editing passed earlier targeted checks; grouped rendering has a verified six-widget release benchmark. Twenty-widget targeted Windows acceptance passed; verified grouped benchmarks at 6, 10 and 20 widgets are documented in docs/performance.md. Optional custom names and edge layout presets are available in settings; broader load and compatibility tests remain open. Compatible widgets share bounded surfaces; editing and Normal mode use individual windows.
+Add clocks from Settings > Widgets, select their screen, edit position/size in the layout diagram, and Save and apply. Up to 20 local clock, CPU, RAM, GPU, temperature, network or storage instances with four display modes, color, opacity and date/time options. Enabled widgets restore on startup. Clocks, CPU/RAM and direct desktop editing passed earlier targeted checks; grouped rendering has a verified six-widget release benchmark. Twenty-widget targeted Windows acceptance passed; verified grouped benchmarks at 6, 10 and 20 widgets are documented in docs/performance.md. Optional custom names and edge layout presets are available in settings; broader load and compatibility tests remain open. Compatible widgets share bounded surfaces; editing and Normal mode use individual windows.
 
 CPU/RAM use one shared native sampler with graph/ring/bar rendering and 1/2/5-second display refresh. Direct desktop editing temporarily enables interactive move/resize handles; save or cancel to restore normal click-through.
 
@@ -66,3 +66,5 @@ CPU/RAM use one shared native sampler with graph/ring/bar rendering and 1/2/5-se
 Closing settings releases its WebView and cancels unsaved editing; saved widgets and the tray continue running. Reopen from the tray. Use [the PowerShell benchmark](benchmarks/README.md) with a release build to compare settings open/closed and widget counts. Actual memory gains are pending measurement.
 
 GPU utilization, dedicated/shared memory use, GPU memory clock and GPU/Windows thermal-zone temperature are experimental, driver-dependent readings. CPU package temperature is not inferred from ACPI zones. See [ADR 0014](docs/adr/0014-gpu-thermal-telemetry.md).
+
+Network and fixed-volume monitoring add local interface/drive selection, receive/transmit and read/write rates, capacity and logical-volume activity. See [ADR 0015](docs/adr/0015-network-storage-telemetry.md). No packet capture or physical disk health monitoring.

@@ -131,7 +131,14 @@ pub fn valid_volume(volume: &str) -> bool {
 }
 
 fn root(volume: &str) -> Option<[u16; 4]> {
-    valid_volume(volume).then(|| [u16::from(volume.as_bytes()[0]), 58, 92, 0])
+    valid_volume(volume).then(|| {
+        [
+            u16::from(volume.as_bytes()[0]),
+            u16::from(b':'),
+            u16::from(b'\\'),
+            0,
+        ]
+    })
 }
 
 fn fixed_volumes() -> Option<Vec<String>> {

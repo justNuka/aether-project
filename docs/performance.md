@@ -78,3 +78,19 @@ Commit `4c443900e263d9c11b858d9a85e57126416d431d`; Windows 11 build 26300, Ryzen
 | 20 | f7b207780d6a1783 | 6.517 | 103.713 | 110.231 / 111.875 / 112.332 | 247.403 | 0.101 / 0.391 / 0.807 | 107.869 / 5.723 | 313 |
 
 The 6-to-20-widget difference is 20.339 MiB (+22.6%) of attributable private working set; CPU mean remains near 0.1%. The 100 MiB aggregate target is met at six, exceeded at ten and twenty. The host and mean CPU targets are met for each of these layouts. GPU allocation rises with the tested configurations; engine counter sum was zero in all three, DWM excluded. Restore attempt is not full startup latency. Different fingerprints and unknown exact widget mix/geometry/refresh cadence limit causal interpretation; PR #16's six-widget fingerprint differs, so do not attribute the cross-version RAM difference solely to timer/DOM changes. Single run per count on one machine, no multi-surface load or edit peak measured. Fifteen-widget test was not requested for this acceptance. Maintainer reported all 13 targeted functional checks passed, including twenty-widget direct editing and focus recovery. Preserve these as measured references; retain original budgets and treat the 20-widget aggregate result as a measured exception, not a revised target.
+
+## PR #19/20 hardware-widget reference — 2026-11-29
+
+Commit `467a25a6264f1dabd78847fc4a2a21d2720c3857`; Windows 11 build 26300, Ryzen 9 9950X3D, 8 reported available logical processors, 31,860 MiB RAM. Release, six enabled widgets, grouped closed, 1 native surface, layout fingerprint `31cc51c65d8fb821`, diagnostics and GPU enabled. 60 s settle, 120.469 s measurement, 1 s interval, 121 memory samples (0 missing), 118 valid CPU intervals, RuntimeVerified true. Process count mean 7.008 (P95 7, max 8), WebView count 6.008. Exact widget mix and geometry not captured in Notes.
+
+| Metric | Mean | P95 | Max |
+| --- | ---: | ---: | ---: |
+| Host private WS MiB | 13.372 | 13.379 | 13.379 |
+| WebView private WS MiB | 89.541 | 91.758 | 96.758 |
+| Total private WS MiB | 102.913 | 105.137 | 110.137 |
+| Total private bytes MiB | 189.917 | 196.668 | 207.965 |
+| CPU % | 0.076 | 0.391 | 0.788 |
+| Attributed GPU dedicated MiB | 50.620 | 55.387 | 55.887 |
+| Attributed GPU shared MiB | 5.723 | 5.723 | 5.723 |
+
+Restore attempt 333 ms, not first visible paint. GPU engine sum 0 in sampled descendant counters; DWM excluded. Host and mean CPU targets met, aggregate target exceeded by 2.913 MiB on average. PR #17's six-widget reference is 89.892 MiB, but different build and fingerprint; the 13.021 MiB difference is descriptive, not isolated collector overhead. Thermal zones unavailable on the tested configuration; 11 functional checks passed, one N/A supported by Windows CIM diagnostics (see ADR 0014). Preserve original budgets. Subsequent I/O benchmarks should include JSON alone (console needed for failures/warnings), note exact kinds, selections and refresh without raw private interface identifiers, and compare matched scenarios on the same commit.
