@@ -144,6 +144,88 @@ pub fn place(widget: &WidgetConfig, monitors: &[MonitorInfo]) -> Option<Placemen
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurfaceMember {
+    pub config: WidgetConfig,
+    pub placement: Placement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurfacePlan {
+    pub mode: PreviewMode,
+    pub bounds: Placement,
+    pub members: Vec<SurfaceMember>,
+    pub editing: bool,
+}
+
+impl SurfacePlan {
+    pub fn single(member: SurfaceMember, editing: bool) -> Self {
+        Self {
+            mode: member.config.mode,
+            bounds: member.placement.clone(),
+            members: vec![member],
+            editing,
+        }
+    }
+
+    pub fn key(&self) -> u32 {
+        self.members[0].config.id
+    }
+
+    pub fn contains(&self, id: u32) -> bool {
+        self.members.iter().any(|member| member.config.id == id)
+    }
+
+    fn try_add(&mut self, member: &SurfaceMember) -> bool {
+        let bounds = &self.bounds;
+        let placement = &member.placement;
+        if bounds.monitor != placement.monitor || self.mode != member.config.mode {
+            return false;
+        }
+        let left = i64::from(bounds.x.min(placement.x));
+        let top = i64::from(bounds.y.min(placement.y));
+        let right = (i64::from(bounds.x) + i64::from(bounds.width))
+            .max(i64::from(placement.x) + i64::from(placement.width));
+        let bottom = (i64::from(bounds.y) + i64::from(bounds.height))
+            .max(i64::from(placement.y) + i64::from(placement.height));
+        let width = right - left;
+        let height = bottom - top;
+        // Avoid turning sparse widgets into an enormous transparent texture.
+        if width > 4096 || height > 4096 || width * height > 4_194_304 {
+            return false;
+        }
+        self.bounds.x = left as i32;
+        self.bounds.y = top as i32;
+        self.bounds.width = width as u32;
+        self.bounds.height = height as u32;
+        self.members.push(member.clone());
+        true
+    }
+}
+
+/// Deterministic, bounded greedy packing. Normal windows intentionally remain
+/// independent: their relative stacking with ordinary applications can differ.
+pub fn plan_surfaces(
+    members: Vec<SurfaceMember>,
+    editing: bool,
+    individual: bool,
+) -> Vec<SurfacePlan> {
+    let mut members = members;
+    members.sort_by_key(|member| member.config.id);
+    let mut plans: Vec<SurfacePlan> = Vec::new();
+    for member in members {
+        if !editing
+            && !individual
+            && member.config.mode != PreviewMode::Normal
+            && plans.iter_mut().any(|plan| plan.try_add(&member))
+        {
+            continue;
+        }
+        plans.push(SurfacePlan::single(member, editing));
+    }
+    plans
+}
+
 // Capture physical window geometry on the screen with greatest overlap;
 // if entirely outside the work areas, choose the nearest work-area center.
 pub fn capture_placement(
@@ -293,6 +375,53 @@ mod tests {
             (next.x, next.y, next.width, next.height),
             (96, 96, 304, 144)
         );
+    }
+
+    fn member(id: u32, monitor: &str, x: i32, y: i32, mode: PreviewMode) -> SurfaceMember {
+        let mut config = clock();
+        config.id = id;
+        config.mode = mode;
+        SurfaceMember {
+            config,
+            placement: Placement {
+                monitor: monitor.into(),
+                x,
+                y,
+                width: 300,
+                height: 150,
+            },
+        }
+    }
+
+    #[test]
+    fn grouping_keeps_monitor_mode_and_edit_boundaries() {
+        let members = vec![
+            member(2, "left", -1500, 100, PreviewMode::Desktop),
+            member(1, "left", -1900, 50, PreviewMode::Desktop),
+            member(3, "right", 0, 0, PreviewMode::Desktop),
+            member(4, "left", -1200, 0, PreviewMode::Bottom),
+            member(5, "left", -1000, 0, PreviewMode::Normal),
+            member(6, "left", -900, 0, PreviewMode::Normal),
+        ];
+        let plans = plan_surfaces(members.clone(), false, false);
+        assert_eq!(plans.len(), 5);
+        assert_eq!(plans[0].key(), 1);
+        assert_eq!(plans[0].members.len(), 2);
+        assert_eq!(plans[0].bounds.x, -1900);
+        assert_eq!(plans[0].bounds.y, 50);
+        assert_eq!(plans[0].bounds.width, 700);
+        assert_eq!(plans[0].bounds.height, 200);
+        assert_eq!(plan_surfaces(members.clone(), true, false).len(), 6);
+        assert_eq!(plan_surfaces(members, false, true).len(), 6);
+    }
+
+    #[test]
+    fn sparse_surfaces_respect_texture_budget() {
+        let members = vec![
+            member(1, "wide", 0, 0, PreviewMode::Desktop),
+            member(2, "wide", 3700, 2000, PreviewMode::Desktop),
+        ];
+        assert_eq!(plan_surfaces(members, false, false).len(), 2);
     }
 
     #[test]

@@ -220,6 +220,11 @@ export function WidgetManager({ locale, t, connected }: Props) {
           <Button disabled={!connected || !layout || busy || editing} onClick={() => void apply()}>{t.saveWidgets}</Button>
         </div>
       </div>
+      {snapshot && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          {t.widgetSurfaces}: {snapshot.surfaceCount} · {snapshot.editing || snapshot.individualRenderer ? t.widgetRendererIndividual : t.widgetRendererGrouped}
+        </p>
+      )}
       {connected && layout && (
         <div className="mt-4 space-y-3 rounded-xl border border-border p-4">
           <h3 className="text-sm font-semibold">{editing ? t.desktopEditActive : t.desktopEdit}</h3>
@@ -288,6 +293,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
                     {runtime && <p className="text-xs text-muted-foreground">
                       {runtime.placement ? t.widgetReady : t.widgetStopped}
                       {runtime.placement && ` · ${t.monitorFallback}: ${runtime.placement.monitor}`}
+                      {runtime.surfaceLabel && ` · ${runtime.surfaceLabel}`}
                     </p>}
                     {runtime?.error && <p role="alert" className="text-xs">{t.widgetRuntimeError}: {runtime.error}</p>}
                   </div>

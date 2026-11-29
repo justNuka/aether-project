@@ -116,3 +116,10 @@ The PR #13 overview and click-through recovery checks passed 13/13 in the mainta
 5. Follow [benchmarks/README.md](../benchmarks/README.md) for release process-tree measurements. First test a short run, then collect identical open/closed scenarios on 0.2.0 and 0.2.1. Review missing sample counts and attribution limitations before comparing.
 
 Settings recreation resets window size/position and unsaved UI state. Saved widget configuration and theme/language must persist. Actual memory release is not guaranteed until measured.
+
+## Grouped widget surface acceptance
+
+1. Configure six widgets using the same mode on one display, close settings and verify all remain visible with independent styles, clock locale/seconds and CPU/RAM cadence. The settings snapshot should show fewer surfaces than enabled widgets when bounds fit. Check transparent gaps and widget pixels are click-through, no focus loss, repeated Win+D, foreground changes, Wallpaper Engine, Explorer restart and multi-display DPI.
+2. Split across displays/modes; verify no cross-mode grouping, Normal stays individual and distant widgets exceeding the area budget split. Overlap within a group uses ascending widget ID paint order. Check positions against the overview, including negative monitor coordinates and missing-display fallback.
+3. Add/remove/disable/change one member; unchanged surfaces stay live, changed groups may reset history. Test graph/ring/bar, per-widget refresh settings and stale values. Enter direct editing: each enabled widget is its own temporary window. Move/resize across monitors, save/cancel, close settings mid-edit, repeat and Quit. Ensure no orphan surfaces and restored click-through. Relaunch with saved layout.
+4. Run matched individual/grouped release benchmarks per benchmarks/README.md. Keep six-widget cap; verify zero-window tray case remains at one host process. Actual memory and GPU improvement must be measured.

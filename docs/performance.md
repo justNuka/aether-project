@@ -30,3 +30,15 @@ Maintainer reported approximately 10 MB for Aether Desktop and 150–180 MB for 
 ## 0.2.1 settings lifetime experiment
 
 PR #13 passed all 13 targeted checks, including the multi-display overview and widget recovery. First isolate settings lifetime before changing the widget renderer: on 0.2.0 settings were hidden; on 0.2.1 they are destroyed and recreated on demand. Run the same release scenarios on both versions. The process-tree sampler in [benchmarks](../benchmarks/README.md) records private working set, private bytes, process counts, and normalized aggregate CPU mean/p95/max, with CSV and JSON output and valid sample counts. The initial 10 MB + 150–180 MB observation is not a controlled comparison. Browser/GPU resources may be shared or linger after a window is destroyed. A lower host working set is not sufficient evidence for an aggregate gain. The script does not measure startup latency, GPU, wakeups or a system-wide baseline; use separate tools for those. No benchmark measurements for 0.2.1 are claimed yet.
+
+## 0.2.1 release reference — 2026-11-29
+
+Commit `19cdca939ede04fbec88dfe53978bb84c5d41218`, Windows 11 build 26300, Ryzen 9 9950X3D reported by Windows with eight enabled logical processors, 31,860 MiB system RAM. Release build; 60 s settle and 120 s measurement. One run per scenario, no missing memory samples; 1 s cadence for six closed, 2 s for the other scenarios. All three Windows queries confirmed eight logical processors available; CPU is normalized to that environment. Exact widget arrangement/refresh options, DPI, WebView2 version and power plan were not recorded. These are reported attributable process-tree measurements, not total system GPU/commit cost.
+
+| Scenario | Host private WS MiB | WebView private WS MiB | Total private WS MiB | Total private bytes MiB | CPU mean % | CPU p95 % | Processes | WebView processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 widgets, closed | 4.806 | 0 | 4.806 | 6.157 | 0 | 0 | 1 | 0 |
+| 6 widgets, closed | 10.006 | 137.180 | 147.186 | 255.439 | 0.122 | 0.588 | 10 | 9 |
+| 6 widgets, open | 16.185 | 217.535 | 233.721 | 380.706 | 0.176 | 0.586 | 13 | 12 |
+
+Closing settings coincided with 86.535 MiB lower private working set and three fewer WebView processes. Zero widgets/closed settings had no attributable WebView processes. The open/closed comparison is within 0.2.1, not an isolated comparison against 0.2.0. Repeat grouped versus individual using the same binary and identical widget layout, display modes, refresh cadence and settings state; record surface count and GPU usage separately. The zero-CPU observation is within measurement resolution, not a guarantee of zero work.
