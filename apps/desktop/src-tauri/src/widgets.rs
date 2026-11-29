@@ -437,6 +437,9 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
     let app = app.clone();
     std::thread::spawn(move || {
         let focus = FocusWake::new(has_desktop);
+        if has_desktop {
+            eprintln!("widget foreground events active: {}", focus.active());
+        }
         let mut interval = if has_desktop && !focus.active() {
             Duration::from_millis(250)
         } else {

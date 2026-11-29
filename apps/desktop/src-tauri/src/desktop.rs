@@ -246,6 +246,9 @@ pub(crate) fn should_restore(native: NativePreviewState, desktop_foreground: Opt
 fn watch_preview(app: AppHandle, generation: u64, requested: PreviewMode) {
     std::thread::spawn(move || {
         let focus = FocusWake::new(requested == PreviewMode::Desktop);
+        if requested == PreviewMode::Desktop {
+            eprintln!("preview foreground events active: {}", focus.active());
+        }
         let mut interval = if requested == PreviewMode::Desktop && !focus.active() {
             Duration::from_millis(250)
         } else {

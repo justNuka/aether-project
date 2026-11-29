@@ -119,7 +119,9 @@ function Assert-Runtime($Runtime, [int]$ExpectedWidgets, [string]$ExpectedSettin
     }
     if ($w.activeWidgets -ne $w.enabledWidgets -or $w.shownWidgets -ne $w.enabledWidgets -or
         $w.clickThroughWidgets -ne $w.enabledWidgets -or
-        ($w.enabledWidgets -gt 0 -and $w.liveSurfaces -lt 1)) {
+        ($w.enabledWidgets -gt 0 -and $w.liveSurfaces -lt 1) -or
+        $w.liveSurfaces -gt $w.enabledWidgets -or
+        ($w.individualRenderer -and $w.liveSurfaces -ne $w.enabledWidgets)) {
         throw "Widget mismatch: enabled=$($w.enabledWidgets), active=$($w.activeWidgets), shown=$($w.shownWidgets), click-through=$($w.clickThroughWidgets), surfaces=$($w.liveSurfaces)."
     }
     if ($ExpectedWidgets -ge 0 -and $w.enabledWidgets -ne $ExpectedWidgets) {
@@ -207,6 +209,13 @@ if ($SelfTest) {
     $rejected = $false
     try { Assert-Runtime $runtime 6 'Closed' 'Grouped' } catch { $rejected = $true }
     if (-not $rejected) { throw 'Runtime shown validation self-test failed' }
+    $runtime.widgets.shownWidgets = 6
+    $rejected = $false
+    try { Assert-Runtime $runtime 6 'Closed' 'Individual' } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Runtime renderer validation self-test failed' }
+    $rejected = $false
+    try { Assert-Runtime $runtime 6 'Open' 'Grouped' } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Runtime settings validation self-test failed' }
     Write-Host 'Benchmark calculation and scenario validation self-tests passed.'
     return
 }
