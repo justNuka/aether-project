@@ -11,7 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use aether_windows::{MonitorInfo, desktop_layer, focus::FocusWake, metrics::SystemSampler};
+use aether_windows::{
+    MonitorInfo, desktop_layer, focus::FocusWake, hardware::HardwareReader, metrics::SystemSampler,
+};
 use serde::Serialize;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
@@ -21,7 +23,7 @@ use tauri::{
 use crate::{
     desktop::{self, PreviewMode},
     widget_model::{
-        MAX_FILE_BYTES, MAX_WIDGETS, Placement, SurfaceMember, SurfacePlan, WidgetKind,
+        MAX_FILE_BYTES, MAX_WIDGETS, Placement, SurfaceMember, SurfacePlan, TemperatureSource, WidgetKind,
         WidgetLayout, place, plan_surfaces,
     },
 };
@@ -248,6 +250,7 @@ fn build_widget(app: &AppHandle, plan: &SurfacePlan) -> Result<WebviewWindow, St
                 "seconds": config.seconds,
                 "date": config.date,
                 "metricStyle": config.metric_style,
+                "temperatureSource": config.temperature_source,
                 "x": i64::from(member_bounds.x) - i64::from(placement.x),
                 "y": i64::from(member_bounds.y) - i64::from(placement.y),
                 "width": member_bounds.width,
@@ -450,8 +453,22 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
     let has_desktop = state.running.values().any(|surface| {
         !surface.plan.editing && surface.plan.mode == PreviewMode::Desktop
     });
+    let wants_gpu = state.running.values().any(|surface| {
+        surface.plan.members.iter().any(|member| {
+            member.config.kind == WidgetKind::Gpu
+                || (member.config.kind == WidgetKind::Temperature
+                    && member.config.temperature_source == TemperatureSource::Gpu)
+        })
+    });
+    let wants_zones = state.running.values().any(|surface| {
+        surface.plan.members.iter().any(|member| {
+            member.config.kind == WidgetKind::Temperature
+                && member.config.temperature_source == TemperatureSource::ThermalZone
+        })
+    });
     let app = app.clone();
     std::thread::spawn(move || {
+        let mut hardware = HardwareReader::start(wants_gpu, wants_zones);
         let focus = FocusWake::new(has_desktop);
         if has_desktop {
             eprintln!("widget foreground events active: {}", focus.active());
@@ -495,6 +512,16 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         .iter()
                         .any(|member| member.config.kind != WidgetKind::Clock)
             });
+            if hardware.is_some()
+                && !state.running.iter().any(|(id, running)| {
+                    !errors.contains_key(id)
+                        && running.plan.members.iter().any(|member| {
+                            matches!(member.config.kind, WidgetKind::Gpu | WidgetKind::Temperature)
+                        })
+                })
+            {
+                hardware = None;
+            }
             let sample = if wants_metrics
                 && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
             {
@@ -535,7 +562,14 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         .map(|member| member.config.id)
                         .collect();
                     if !due.is_empty() {
-                        let json = serde_json::json!({ "ids": &due, "sample": sample });
+                        let json = serde_json::json!({
+                            "ids": &due,
+                            "sample": {
+                                "cpu": sample.cpu,
+                                "memory": sample.memory,
+                                "hardware": hardware.as_ref().map(HardwareReader::latest),
+                            }
+                        });
                         if running
                             .window
                             .eval(format!("window.__AETHER_METRICS__?.({json});"))

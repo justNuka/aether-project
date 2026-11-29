@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { WidgetConfig } from "./lib/native";
 import "./widget.css";
 
-type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "x" | "y" | "width" | "height">;
+type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "x" | "y" | "width" | "height">;
 
 interface Surface {
   width: number;
@@ -14,6 +14,14 @@ interface Surface {
 interface SystemSample {
   cpu: number | null;
   memory: { total: number; available: number } | null;
+  hardware: {
+    gpuPercent: number | null;
+    gpuDedicatedBytes: number | null;
+    gpuSharedBytes: number | null;
+    gpuTemperature: number | null;
+    gpuMemoryMhz: number | null;
+    thermalZoneTemperature: number | null;
+  } | null;
 }
 
 interface MetricDelivery {
@@ -102,7 +110,12 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
     const fill = tile.querySelector<HTMLElement>(".metric-fill");
     if (metric && label && value && detail && graph && line && ring && bar && fill) {
       metric.hidden = false;
-      label.textContent = config.kind === "cpu" ? "CPU" : "RAM";
+      const fr = config.locale === "fr";
+      const isTemperature = config.kind === "temperature";
+      const thermalZone = config.temperatureSource === "thermalZone";
+      label.textContent = isTemperature
+        ? thermalZone ? (fr ? "Zone thermique" : "Thermal zone") : (fr ? "Température GPU" : "GPU temperature")
+        : config.kind.toUpperCase();
       graph.toggleAttribute("hidden", config.metricStyle !== "graph");
       ring.hidden = config.metricStyle !== "ring";
       bar.hidden = config.metricStyle !== "bar";
@@ -116,6 +129,7 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       const markUnavailable = () => {
         setText(value, "—");
         setText(detail, unavailable);
+        detail.removeAttribute("title");
         if (config.metricStyle === "graph") {
           history.length = 0;
           line.removeAttribute("points");
@@ -129,17 +143,33 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
         window.clearTimeout(staleTimer);
         staleTimer = window.setTimeout(markUnavailable, 12000);
         const memory = sample.memory;
-        const percent = config.kind === "cpu" ? sample.cpu
+        const hardware = sample.hardware;
+        const reading = config.kind === "cpu" ? sample.cpu
+          : config.kind === "gpu" ? hardware?.gpuPercent ?? null
+          : isTemperature ? (thermalZone ? hardware?.thermalZoneTemperature : hardware?.gpuTemperature) ?? null
           : memory && memory.total > 0 ? (memory.total - memory.available) * 100 / memory.total : null;
-        if (percent === null || !Number.isFinite(percent)) {
+        if (reading === null || !Number.isFinite(reading)) {
           markUnavailable();
           return;
         }
-        const level = Math.max(0, Math.min(100, percent));
-        setText(value, `${fmt.format(level)}%`);
-        setText(detail, config.kind === "ram" && memory
-          ? `${gib(memory.total - memory.available)} / ${gib(memory.total)} GiB · ${gib(memory.available)} ${config.locale === "fr" ? "dispo." : "free"}`
-          : config.locale === "fr" ? "Temps processeur" : "Processor time");
+        // Temperature visualization uses a fixed 0–120 °C scale, not
+        // percentage utilization or a hardware safety threshold.
+        const level = Math.max(0, Math.min(100, isTemperature ? reading / 120 * 100 : reading));
+        setText(value, isTemperature ? `${fmt.format(reading)} °C` : `${fmt.format(level)}%`);
+        if (config.kind === "gpu") {
+          const parts = [fr ? "Moteur max." : "Busiest engine"];
+          if (hardware?.gpuDedicatedBytes != null) parts.push(`${gib(hardware.gpuDedicatedBytes)} GiB ${fr ? "dédiée" : "dedicated"}`);
+          if (hardware?.gpuSharedBytes != null) parts.push(`${gib(hardware.gpuSharedBytes)} GiB ${fr ? "partagée" : "shared"}`);
+          if (hardware?.gpuMemoryMhz != null) parts.push(`${fmt.format(hardware.gpuMemoryMhz)} MHz ${fr ? "mémoire max." : "max memory"}`);
+          setText(detail, parts.join(" · "));
+          detail.title = parts.join(" · ");
+        } else if (isTemperature) {
+          setText(detail, fr ? "Max. relevé · échelle 0–120 °C" : "Highest reported · 0–120 °C scale");
+        } else {
+          setText(detail, config.kind === "ram" && memory
+            ? `${gib(memory.total - memory.available)} / ${gib(memory.total)} GiB · ${gib(memory.available)} ${fr ? "dispo." : "free"}`
+            : fr ? "Temps processeur" : "Processor time");
+        }
         if (config.metricStyle === "graph") {
           history.push(level);
           if (history.length > 60) history.shift();

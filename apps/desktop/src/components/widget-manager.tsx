@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { messages } from "@/lib/i18n";
 import {
-  getWidgets, saveWidgets, editWidgets, widgetColors, widgetKinds, metricStyles,
+  getWidgets, saveWidgets, editWidgets, widgetColors, widgetKinds, metricStyles, temperatureSources,
   type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetKind, type WidgetLayout, type WidgetSnapshot,
 } from "@/lib/native";
 import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, type LayoutPreset } from "@/lib/widget-layout";
@@ -100,7 +100,7 @@ function LayoutEditor({ widgets, monitors, selected, t, onSelect, onChange }: {
                     const label = widgetLabel(widget, t[widget.kind]);
                     const sample = widget.kind === "clock"
                       ? (widget.hour24 ? "23:42" : "11:42") + (widget.seconds ? ":08" : "") + (!widget.hour24 ? " PM" : "")
-                      : widget.kind === "cpu" ? "24%" : "41%";
+                      : widget.kind === "temperature" ? "52 °C" : widget.kind === "cpu" ? "24%" : widget.kind === "gpu" ? "36%" : "41%";
                     return (
                       <div key={widget.id} data-widget-tile role="button" tabIndex={0} aria-pressed={active}
                         aria-label={label} title={`${label} · ${t.widgetDrag}`}
@@ -320,8 +320,8 @@ export function WidgetManager({ locale, t, connected }: Props) {
                 {widgetKinds.map((kind) => (
                   <div key={kind} className="flex flex-col gap-2 rounded-xl border border-border p-3">
                     <p className="font-semibold">{t[kind]}</p>
-                    <p className="flex-1 text-xs text-muted-foreground">{t[kind === "clock" ? "clockHelp" : kind === "cpu" ? "cpuHelp" : "ramHelp"]}</p>
-                    <Button disabled={!primary || widgets.length >= limit} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : "addRam"]}</Button>
+                    <p className="flex-1 text-xs text-muted-foreground">{t[`${kind}Help`]}</p>
+                    <Button disabled={!primary || widgets.length >= limit} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : kind === "ram" ? "addRam" : kind === "gpu" ? "addGpu" : "addTemperature"]}</Button>
                   </div>
                 ))}
               </div>
@@ -457,6 +457,14 @@ export function WidgetManager({ locale, t, connected }: Props) {
                     ))}
                   </div> : (
                     <div className="space-y-3">
+                      {widget.kind === "temperature" && (
+                        <label className="block space-y-1 text-xs">{t.temperatureSource}
+                          <select className={inputClass} value={widget.temperatureSource ?? "gpu"} onChange={(e) => change({ ...widget, temperatureSource: e.target.value as NonNullable<WidgetConfig["temperatureSource"]> })}>
+                            {temperatureSources.map((source) => <option key={source} value={source}>{t[source === "gpu" ? "temperatureGpu" : "temperatureZone"]}</option>)}
+                          </select>
+                          <span className="block text-muted-foreground">{t.temperatureSourceHelp}</span>
+                        </label>
+                      )}
                       <label className="block space-y-1 text-xs">{t.metricStyle}
                         <select className={inputClass} value={widget.metricStyle} onChange={(e) => change({ ...widget, metricStyle: e.target.value as WidgetConfig["metricStyle"] })}>
                           {metricStyles.map((style) => <option key={style} value={style}>{t[style]}</option>)}
