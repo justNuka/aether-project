@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use aether_windows::{MonitorInfo, io_metrics::{valid_interface_id, valid_volume}};
+use aether_windows::{
+    MonitorInfo,
+    io_metrics::{valid_interface_id, valid_volume},
+};
 use serde::{Deserialize, Serialize};
 
 use crate::desktop::PreviewMode;
@@ -151,7 +154,10 @@ impl WidgetLayout {
                 || !(20..=100).contains(&widget.opacity)
                 || !matches!(widget.refresh_seconds, 1 | 2 | 5)
                 || !valid_interface_id(&widget.network_interface)
-                || widget.storage_volume.as_deref().is_some_and(|volume| !valid_volume(volume))
+                || widget
+                    .storage_volume
+                    .as_deref()
+                    .is_some_and(|volume| !valid_volume(volume))
             {
                 return Err(format!("invalid widget configuration: {}", widget.id));
             }

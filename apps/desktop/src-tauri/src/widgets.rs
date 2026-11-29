@@ -13,7 +13,8 @@ use std::{
 
 use aether_windows::{
     MonitorInfo, desktop_layer, focus::FocusWake, hardware::HardwareReader,
-    io_metrics::{IoReader, IoSources}, metrics::SystemSampler,
+    io_metrics::{IoReader, IoSources},
+    metrics::SystemSampler,
 };
 use serde::Serialize;
 use tauri::{
@@ -553,7 +554,9 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                 match config.kind {
                     WidgetKind::Network => network = true,
                     WidgetKind::Storage => {
-                        volumes.insert(config.storage_volume.as_deref().unwrap_or("C:").to_owned());
+                        volumes.insert(
+                            config.storage_volume.as_deref().unwrap_or("C:").to_owned(),
+                        );
                     }
                     _ => continue,
                 }
@@ -567,7 +570,11 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             if io.is_none()
                 && let Some((network, volumes, seconds)) = &io_demand
             {
-                io = IoReader::start(*network, volumes.clone(), Duration::from_secs(u64::from(*seconds)));
+                io = IoReader::start(
+                    *network,
+                    volumes.clone(),
+                    Duration::from_secs(u64::from(*seconds)),
+                );
             }
             let sample = if wants_metrics
                 && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
@@ -622,12 +629,22 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                             }
                             match config.kind {
                                 WidgetKind::Network => {
-                                    let reading = io_sample.as_ref().and_then(|sample| sample.network(&config.network_interface));
-                                    io_values.insert(config.id, serde_json::json!({ "network": reading }));
+                                    let reading = io_sample
+                                        .as_ref()
+                                        .and_then(|sample| sample.network(&config.network_interface));
+                                    io_values.insert(
+                                        config.id,
+                                        serde_json::json!({ "network": reading }),
+                                    );
                                 }
                                 WidgetKind::Storage => {
-                                    let reading = io_sample.as_ref().and_then(|sample| sample.volume(config.storage_volume.as_deref().unwrap_or("C:")));
-                                    io_values.insert(config.id, serde_json::json!({ "storage": reading }));
+                                    let reading = io_sample.as_ref().and_then(|sample| {
+                                        sample.volume(config.storage_volume.as_deref().unwrap_or("C:"))
+                                    });
+                                    io_values.insert(
+                                        config.id,
+                                        serde_json::json!({ "storage": reading }),
+                                    );
                                 }
                                 _ => {}
                             }

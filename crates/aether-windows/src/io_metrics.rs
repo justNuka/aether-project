@@ -21,7 +21,7 @@ use crate::hardware::{Query, rows};
 
 const MAX_INTERFACES: usize = 512;
 const FIXED_DRIVE: u32 = 3;
-const OPER_UP: u32 = 1;
+const OPER_UP: i32 = 1;
 const ETHERNET: u32 = 6;
 const WIFI: u32 = 71;
 const LOOPBACK: u32 = 24;
@@ -72,6 +72,9 @@ fn interfaces() -> Option<Vec<Interface>> {
     // SAFETY: Windows returns a variable-length table; use its entry count
     // and the address of the first inline row, without forming a one-row slice.
     let count = unsafe { (*table.0).NumEntries as usize }.min(MAX_INTERFACES);
+    if count == 0 {
+        return Some(Vec::new());
+    }
     let first = unsafe { std::ptr::addr_of!((*table.0).Table).cast::<MIB_IF_ROW2>() };
     let entries = unsafe { std::slice::from_raw_parts(first, count) };
     let mut result = Vec::new();
@@ -88,14 +91,18 @@ fn interfaces() -> Option<Vec<Interface>> {
         if id.bytes().all(|byte| byte == b'0') {
             continue;
         }
-        let end = row.Alias.iter().position(|unit| *unit == 0).unwrap_or(row.Alias.len());
+        let end = row
+            .Alias
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(row.Alias.len());
         let label = String::from_utf16_lossy(&row.Alias[..end]);
         let label: String = label.chars().filter(|ch| !ch.is_control()).take(128).collect();
         result.push(Interface {
             choice: InterfaceChoice {
                 id,
                 label,
-                connected: row.OperStatus as u32 == OPER_UP,
+                connected: row.OperStatus == OPER_UP,
             },
             kind: row.Type,
             index: row.InterfaceIndex,
@@ -111,7 +118,11 @@ fn interfaces() -> Option<Vec<Interface>> {
 }
 
 pub fn valid_interface_id(id: &str) -> bool {
-    id.is_empty() || (id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    id.is_empty()
+        || (id.len() == 32
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
 pub fn valid_volume(volume: &str) -> bool {
@@ -120,7 +131,7 @@ pub fn valid_volume(volume: &str) -> bool {
 }
 
 fn root(volume: &str) -> Option<[u16; 4]> {
-    valid_volume(volume).then(|| [u16::from(volume.as_bytes()[0]), b':' as u16, b'\\' as u16, 0])
+    valid_volume(volume).then(|| [u16::from(volume.as_bytes()[0]), 58, 92, 0])
 }
 
 fn fixed_volumes() -> Option<Vec<String>> {
@@ -201,36 +212,64 @@ fn network_delta(old: &Interface, new: &Interface, elapsed: f64) -> NetworkSampl
 struct NetworkReader {
     previous: BTreeMap<String, Interface>,
     at: Option<Instant>,
+    last_automatic: Option<String>,
 }
 
 impl NetworkReader {
-    fn sample(&mut self, now: Instant) -> (BTreeMap<String, NetworkSample>, Option<String>) {
+    fn sample(&mut self, now: Instant) -> (BTreeMap<String, NetworkSample>, Option<NetworkSample>) {
         let Some(rows) = interfaces() else {
             self.previous.clear();
             self.at = None;
+            self.last_automatic = None;
             return (BTreeMap::new(), None);
         };
         // Auto selects one connected Ethernet/Wi-Fi interface deterministically,
-        // preferring the highest reported link speed. No VPN double counting.
+        // preferring the highest reported link speed; virtual Ethernet may qualify.
         let automatic = rows
             .iter()
             .filter(|row| row.choice.connected && matches!(row.kind, ETHERNET | WIFI))
-            .max_by_key(|row| row.receive_speed.min(row.transmit_speed))
+            .max_by_key(|row| {
+                let speed = row.receive_speed.min(row.transmit_speed);
+                if speed == u64::MAX { 0 } else { speed }
+            })
             .map(|row| row.choice.id.clone());
         let elapsed = self.at.map(|old| now.duration_since(old).as_secs_f64());
-        let readings = rows
+        let readings: BTreeMap<_, _> = rows
             .iter()
             .map(|row| {
-                let sample = self.previous.get(&row.choice.id)
+                let sample = self
+                    .previous
+                    .get(&row.choice.id)
                     .zip(elapsed)
-                    .map_or(NetworkSample { connected: row.choice.connected, ..NetworkSample::default() },
-                        |(old, elapsed)| network_delta(old, row, elapsed));
+                    .map_or(
+                        NetworkSample {
+                            connected: row.choice.connected,
+                            ..NetworkSample::default()
+                        },
+                        |(old, elapsed)| network_delta(old, row, elapsed),
+                    );
                 (row.choice.id.clone(), sample)
             })
             .collect();
-        self.previous = rows.into_iter().map(|row| (row.choice.id.clone(), row)).collect();
+        // Clear automatic history on a source change instead of joining
+        // unrelated interface rates into a single graph.
+        let auto_sample = automatic.as_ref().and_then(|id| {
+            if self.last_automatic.as_ref() == Some(id) {
+                readings.get(id).copied()
+            } else {
+                Some(NetworkSample {
+                    connected: true,
+                    ..NetworkSample::default()
+                })
+            }
+        });
+        self.last_automatic = automatic;
+        self.previous = rows
+            .into_iter()
+            .map(|row| (row.choice.id.clone(), row))
+            .collect();
         self.at = Some(now);
-        (readings, automatic)
+        (readings, auto_sample)
     }
 }
 
@@ -284,36 +323,57 @@ impl DiskQuery {
 
     fn sample(&self, volumes: &BTreeSet<String>) -> BTreeMap<String, StorageSample> {
         let collected = self.query.as_ref().is_some_and(Query::collect);
-        let read = collected.then(|| rows(self.read)).flatten().unwrap_or_default();
-        let write = collected.then(|| rows(self.write)).flatten().unwrap_or_default();
-        let idle = collected.then(|| rows(self.idle)).flatten().unwrap_or_default();
-        volumes.iter().filter_map(|volume| {
-            let (total, free) = capacity(volume)?;
-            let lookup = |items: &[(String, f64)]| items.iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(volume))
-                .map(|(_, value)| *value);
-            Some((volume.clone(), StorageSample {
-                total: Some(total),
-                free: Some(free),
-                read: lookup(&read),
-                write: lookup(&write),
-                activity: lookup(&idle).map(|value| (100.0 - value).clamp(0.0, 100.0)),
-            }))
-        }).collect()
+        let read = collected
+            .then(|| rows(self.read))
+            .flatten()
+            .unwrap_or_default();
+        let write = collected
+            .then(|| rows(self.write))
+            .flatten()
+            .unwrap_or_default();
+        let idle = collected
+            .then(|| rows(self.idle))
+            .flatten()
+            .unwrap_or_default();
+        volumes
+            .iter()
+            .filter_map(|volume| {
+                let (total, free) = capacity(volume)?;
+                let lookup = |items: &[(String, f64)]| {
+                    items
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(volume))
+                        .map(|(_, value)| *value)
+                };
+                Some((
+                    volume.clone(),
+                    StorageSample {
+                        total: Some(total),
+                        free: Some(free),
+                        read: lookup(&read),
+                        write: lookup(&write),
+                        activity: lookup(&idle).map(|value| (100.0 - value).clamp(0.0, 100.0)),
+                    },
+                ))
+            })
+            .collect()
     }
 }
 
 #[derive(Debug, Default, Clone)]
 pub struct IoSample {
     networks: BTreeMap<String, NetworkSample>,
-    automatic: Option<String>,
+    automatic: Option<NetworkSample>,
     storage: BTreeMap<String, StorageSample>,
 }
 
 impl IoSample {
     pub fn network(&self, id: &str) -> Option<NetworkSample> {
-        let key = if id.is_empty() { self.automatic.as_deref()? } else { id };
-        self.networks.get(key).copied()
+        if id.is_empty() {
+            self.automatic
+        } else {
+            self.networks.get(id).copied()
+        }
     }
 
     pub fn volume(&self, letter: &str) -> Option<StorageSample> {
@@ -371,12 +431,17 @@ impl IoReader {
                     }
                     if !volumes.is_empty() {
                         sample.storage = disk.sample(&volumes);
-                        disk_valid = sample.storage.values().any(|item| item.read.is_some() || item.write.is_some() || item.activity.is_some());
+                        disk_valid = sample.storage.values().any(|item| {
+                            item.read.is_some() || item.write.is_some() || item.activity.is_some()
+                        });
                     }
                     if let Ok(mut latest) = output.lock() {
                         *latest = Some((now, Arc::new(sample)));
                     }
-                    if !matches!(receiver.recv_timeout(interval), Err(mpsc::RecvTimeoutError::Timeout)) {
+                    if !matches!(
+                        receiver.recv_timeout(interval),
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                    ) {
                         break;
                     }
                 }
@@ -409,6 +474,35 @@ mod tests {
         assert!(valid_interface_id(""));
         assert!(valid_interface_id("0123456789abcdef0123456789abcdef"));
         assert!(!valid_interface_id("0123456789abcdef0123456789abcdeZ"));
+    }
+
+    #[test]
+    fn computes_link_utilization_and_rejects_disconnected_interfaces() {
+        let old = Interface {
+            choice: InterfaceChoice {
+                id: "test".into(),
+                label: "test".into(),
+                connected: true,
+            },
+            kind: ETHERNET,
+            index: 1,
+            received: 100,
+            sent: 100,
+            receive_speed: 8_000,
+            transmit_speed: 8_000,
+        };
+        let mut next = old.clone();
+        next.received += 1_000;
+        next.sent += 500;
+        let reading = network_delta(&old, &next, 2.0);
+        assert_eq!(reading.download, Some(500.0));
+        assert_eq!(reading.upload, Some(250.0));
+        assert_eq!(reading.utilization, Some(50.0));
+        next.choice.connected = false;
+        assert!(network_delta(&old, &next, 2.0).download.is_none());
+        next.choice.connected = true;
+        next.index = 2;
+        assert!(network_delta(&old, &next, 2.0).download.is_none());
     }
 
     #[test]

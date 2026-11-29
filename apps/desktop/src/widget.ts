@@ -226,9 +226,12 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
               `${100 * i / Math.max(1, traffic.length - 1)},${29 - p[direction] / scale * 28}`).join(" ");
             line.setAttribute("points", points(0));
             secondLine?.setAttribute("points", points(1));
-            setText(detail, `${upload}\n${fr ? "Échelle" : "Scale"} 0–${rate(scale)}`);
+            setText(detail, `${upload} · ${fr ? "pointillés" : "dashed"}\n${fr ? "Échelle" : "Scale"} 0–${rate(scale)}`);
           } else {
-            renderLevel(known(data.utilization) ? data.utilization : 0);
+            const available = known(data.utilization);
+            ring.hidden = config.metricStyle !== "ring" || !available;
+            bar.hidden = config.metricStyle !== "bar" || !available;
+            if (available) renderLevel(data.utilization as number);
             setText(detail, `${upload}\n${fr ? "Lien" : "Link"} : ${known(data.utilization) ? `${fmt.format(data.utilization)}%` : unavailable}`);
           }
           return;
