@@ -27,16 +27,25 @@ export interface MonitorInfo {
   dpiY: number | null;
 }
 
+export type PreviewMode = "desktop" | "bottom" | "normal" | "alwaysOnTop";
+
+export interface PreviewStatus {
+  visible: boolean;
+  requested: PreviewMode | null;
+  effective: PreviewMode | null;
+  fallbackReason: string | null;
+}
+
 export interface DesktopDiagnostics {
   monitors: MonitorInfo[];
   monitorError: string | null;
-  previewVisible: boolean;
+  preview: PreviewStatus;
 }
 
 export function getDesktopDiagnostics(): Promise<DesktopDiagnostics> {
   return invoke<DesktopDiagnostics>("get_desktop_diagnostics");
 }
 
-export function setPreviewSurface(enabled: boolean): Promise<boolean> {
-  return invoke<boolean>("set_preview_surface", { enabled });
+export function setPreviewSurface(enabled: boolean, mode: PreviewMode): Promise<PreviewStatus> {
+  return invoke<PreviewStatus>("set_preview_surface", { enabled, mode });
 }

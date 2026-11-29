@@ -27,31 +27,11 @@ jobs:
       - name: Install pnpm
         run: npm install --global pnpm@10.11.0
       - name: Install frontend dependencies
-        shell: pwsh
-        run: |
-          if (Test-Path pnpm-lock.yaml) {
-            pnpm install --frozen-lockfile
-          } else {
-            Write-Warning "Bootstrap: generate and commit pnpm-lock.yaml before release."
-            pnpm install --no-frozen-lockfile
-          }
+        run: pnpm install --frozen-lockfile
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Resolve Rust dependencies
-        shell: pwsh
-        run: |
-          if (!(Test-Path Cargo.lock)) {
-            Write-Warning "Bootstrap: generate and commit Cargo.lock before release."
-            cargo generate-lockfile
-          }
-      - name: Upload bootstrap lockfiles
-        uses: actions/upload-artifact@v4
-        with:
-          name: workspace-lockfiles
-          path: |
-            Cargo.lock
-            pnpm-lock.yaml
-          if-no-files-found: error
+        run: cargo fetch --locked
       - name: Frontend typecheck
         run: pnpm typecheck
       - name: Frontend lint

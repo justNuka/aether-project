@@ -4,7 +4,7 @@
 
 Aether Desktop is a planned lightweight, modular desktop customization application for Windows, built with Rust, Tauri and modern web technologies. Aether Project is the monorepo for the application and its shared ecosystem.
 
-**Status:** 0.1.0 desktop engine / pre-alpha. Windows integration is experimental; no public release is available.
+**Status:** 0.1.1 desktop integration experiment / pre-alpha. Windows integration is experimental; no public release is available.
 
 ## Vision
 
@@ -37,7 +37,7 @@ pnpm install
 pnpm dev
 ```
 
-The application provides settings, local preferences, a notification-area tray, single-instance behavior, read-only monitor diagnostics and an opt-in transparent preview. No shell changes are enabled.
+The application provides settings, local preferences, a notification-area tray, single-instance behavior, read-only monitor diagnostics and an opt-in transparent preview with independent and experimental desktop-hosted display modes. Explorer windows and persistent shell configuration are not modified.
 
 ## Start here
 
