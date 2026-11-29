@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MonitorInfo, WidgetConfig } from "./native";
-import { createClock, createWidget, fitWidget, nextWidgetId, overviewBounds, resolveWidgetMonitor, maxWidgets, placeNewWidget } from "./widget-layout";
+import { createClock, createWidget, fitWidget, nextWidgetId, overviewBounds, resolveWidgetMonitor, maxWidgets, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName } from "./widget-layout";
 
 const monitor: MonitorInfo = {
   device: "display", primary: true,
@@ -61,5 +61,64 @@ describe("widget capacity", () => {
     const first = createClock(1, small, "fr");
     const next = placeNewWidget(createClock(2, small, "fr"), small, [first], [small]);
     expect([next.x, next.y, next.width, next.height]).toEqual([0, 0, 300, 150]);
+  });
+});
+
+
+describe("widget names", () => {
+  it("keeps the localized kind and ID independently of the custom name", () => {
+    const clock = createClock(1, monitor, "fr");
+    expect(widgetLabel(clock, "Horloge")).toBe("Horloge #1");
+    const named = normalizeWidgetName({ ...clock, name: "  Salon  " });
+    expect(named.kind).toBe("clock");
+    expect(widgetLabel(named, "Horloge")).toBe("Salon · Horloge #1");
+    expect(normalizeWidgetName({ ...named, name: "   " })).toEqual(clock);
+  });
+});
+
+describe("edge layout presets", () => {
+  const group = [
+    { ...createClock(1, monitor, "fr"), name: "Salon" },
+    { ...createWidget(2, monitor, "fr", "cpu"), width: 180, height: 200 },
+    { ...createWidget(3, monitor, "fr", "ram"), enabled: false },
+    createClock(4, monitor, "fr"),
+  ];
+  for (const preset of layoutPresets) {
+    it(`packs ${preset} without overlap, resizing or changing metadata`, () => {
+      const result = applyLayoutPreset(group, [monitor], monitor.device, preset);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      for (const [index, widget] of result.widgets.entries()) {
+        expect({ ...widget, x: group[index].x, y: group[index].y }).toEqual(group[index]);
+        expect(widget.x).toBeGreaterThanOrEqual(0);
+        expect(widget.y).toBeGreaterThanOrEqual(0);
+        expect(widget.x + widget.width).toBeLessThanOrEqual(monitor.workArea.width);
+        expect(widget.y + widget.height).toBeLessThanOrEqual(monitor.workArea.height);
+        expect(result.widgets.slice(0, index).every((other) =>
+          widget.x >= other.x + other.width || widget.x + widget.width <= other.x
+          || widget.y >= other.y + other.height || widget.y + widget.height <= other.y)).toBe(true);
+      }
+      const first = result.widgets[0];
+      if (preset === "left") expect(first.x).toBe(12);
+      if (preset === "right") expect(first.x + first.width).toBe(monitor.workArea.width - 12);
+      if (preset === "top") expect(first.y).toBe(12);
+      if (preset === "bottom") expect(first.y + first.height).toBe(monitor.workArea.height - 12);
+    });
+  }
+  it("keeps other screens unchanged and can arrange all screens independently", () => {
+    const second = { ...monitor, device: "second", primary: false };
+    const other = createClock(5, second, "en");
+    const widgets = [...group, other];
+    const one = applyLayoutPreset(widgets, [monitor, second], monitor.device, "left");
+    expect(one.ok && one.widgets[4]).toEqual(other);
+    const all = applyLayoutPreset(widgets, [monitor, second], null, "left");
+    expect(all.ok && all.widgets[4].x).toBe(12);
+    expect(all.ok && all.widgets[4].monitor).toBe(second.device);
+  });
+  it("rejects a crowded screen atomically or an unavailable saved display", () => {
+    const small = { ...monitor, workArea: { ...monitor.workArea, width: 300, height: 150 } };
+    expect(applyLayoutPreset(group, [small], small.device, "left")).toEqual({ ok: false, reason: "space" });
+    expect(applyLayoutPreset([{ ...group[0], monitor: "missing" }], [monitor], null, "left")).toEqual({ ok: false, reason: "missingMonitor" });
+    expect(applyLayoutPreset([], [monitor], null, "left")).toEqual({ ok: false, reason: "noWidgets" });
   });
 });

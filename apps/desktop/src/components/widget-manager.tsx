@@ -6,7 +6,7 @@ import {
   getWidgets, saveWidgets, editWidgets, widgetColors, widgetKinds, metricStyles,
   type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetKind, type WidgetLayout, type WidgetSnapshot,
 } from "@/lib/native";
-import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget } from "@/lib/widget-layout";
+import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, type LayoutPreset } from "@/lib/widget-layout";
 
 interface Props {
   locale: "en" | "fr";
@@ -97,7 +97,7 @@ function LayoutEditor({ widgets, monitors, selected, t, onSelect, onChange }: {
                   {widgets.filter((item) => resolveWidgetMonitor(item, monitors)?.device === monitor.device).map((widget) => {
                     const fitted = fitWidget(widget, monitor);
                     const active = selected === widget.id;
-                    const label = `${t[widget.kind]} #${widget.id}`;
+                    const label = widgetLabel(widget, t[widget.kind]);
                     const sample = widget.kind === "clock"
                       ? (widget.hour24 ? "23:42" : "11:42") + (widget.seconds ? ":08" : "") + (!widget.hour24 ? " PM" : "")
                       : widget.kind === "cpu" ? "24%" : "41%";
@@ -139,6 +139,9 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const [kindFilter, setKindFilter] = useState<"all" | WidgetKind>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
   const [query, setQuery] = useState("");
+  const [presetScreen, setPresetScreen] = useState<string | null>(null);
+  const [presetNotice, setPresetNotice] = useState("");
+  const [presetUndo, setPresetUndo] = useState<{ before: WidgetLayout; after: WidgetLayout } | null>(null);
   const reload = useCallback(async () => {
     setBusy(true);
     setError("");
@@ -146,6 +149,8 @@ export function WidgetManager({ locale, t, connected }: Props) {
       const value = await getWidgets();
       setSnapshot(value);
       setLayout(value.layout);
+      setPresetNotice("");
+      setPresetUndo(null);
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   }, []);
@@ -159,10 +164,11 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const filteredWidgets = widgets.filter((item) =>
     (kindFilter === "all" || item.kind === kindFilter)
     && (statusFilter === "all" || item.enabled === (statusFilter === "enabled"))
-    && (!needle || `${t[item.kind]} ${item.kind} #${item.id} ${item.monitor}`.toLocaleLowerCase(locale).includes(needle)));
+    && (!needle || `${widgetLabel(item, t[item.kind])} ${item.kind} ${item.monitor}`.toLocaleLowerCase(locale).includes(needle)));
   const primary = monitors.find((monitor) => monitor.primary) ?? monitors[0];
   const widget = widgets.find((item) => item.id === selected) ?? widgets[0];
   const monitor = widget ? resolveWidgetMonitor(widget, monitors) : primary;
+  const presetTarget = presetScreen ?? monitor?.device ?? "";
   const dirty = layout !== null && JSON.stringify(layout) !== JSON.stringify(snapshot?.layout);
   const editing = snapshot?.editing ?? false;
   useEffect(() => {
@@ -174,6 +180,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const runtime = snapshot?.runtime.find((item) => item.id === widget?.id);
 
   function change(next: WidgetConfig) {
+    setPresetNotice("");
     setLayout((old) => old && ({ ...old, widgets: old.widgets.map((item) => item.id === next.id ? next : item) }));
   }
   function add(kind: WidgetKind, source?: WidgetConfig) {
@@ -192,12 +199,35 @@ export function WidgetManager({ locale, t, connected }: Props) {
   function remove(id: number) {
     setLayout((old) => old && ({ ...old, widgets: old.widgets.filter((item) => item.id !== id) }));
   }
+  function arrange(preset: LayoutPreset) {
+    if (!layout) return;
+    const result = applyLayoutPreset(widgets, monitors, presetTarget || null, preset);
+    if (!result.ok) {
+      setPresetNotice(t[result.reason === "space" ? "presetNoSpace" : result.reason === "missingMonitor" ? "presetMissingMonitor" : "presetNoWidgets"]);
+      return;
+    }
+    const next = { ...layout, widgets: result.widgets };
+    setPresetUndo({ before: layout, after: next });
+    setLayout(next);
+    setPresetNotice(t.presetPreviewReady);
+  }
+
+  function undoPreset() {
+    if (presetUndo && layout === presetUndo.after) {
+      setLayout(presetUndo.before);
+      setPresetUndo(null);
+      setPresetNotice("");
+    }
+  }
+
   async function apply() {
     if (!layout || busy) return;
     setBusy(true);
     setError("");
     try {
-      const value = await saveWidgets(layout);
+      const value = await saveWidgets({ ...layout, widgets: layout.widgets.map(normalizeWidgetName) });
+      setPresetUndo(null);
+      setPresetNotice("");
       setSnapshot(value);
       setLayout(value.layout);
     } catch (reason) { setError(String(reason)); }
@@ -325,7 +355,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
                   <div className="mt-3 grid max-h-60 gap-2 overflow-y-auto rounded-lg border border-border p-2 sm:grid-cols-2">
                     {filteredWidgets.map((item) => (
                       <Button key={item.id} variant={widget?.id === item.id ? "default" : "outline"} aria-pressed={widget?.id === item.id} className="min-w-0 justify-between" onClick={() => setSelected(item.id)}>
-                        <span className="truncate">{t[item.kind]} #{item.id}</span>
+                        <span className="truncate" title={widgetLabel(item, t[item.kind])}>{widgetLabel(item, t[item.kind])}</span>
                         <span className="shrink-0 text-xs">{item.enabled ? t.enabled : t.disabled}</span>
                       </Button>
                     ))}
@@ -334,12 +364,32 @@ export function WidgetManager({ locale, t, connected }: Props) {
                 </>
               )}
             </div>
+            {monitors.length > 0 && widgets.length > 0 && (
+              <div className="space-y-3 rounded-xl border border-border p-4">
+                <h3 className="text-sm font-semibold">{t.layoutPresets}</h3>
+                <p className="text-xs text-muted-foreground">{t.presetHelp}</p>
+                <label className="block space-y-1 text-xs">{t.presetScreen}
+                  <select className={inputClass} value={presetTarget} onChange={(event) => { setPresetScreen(event.target.value); setPresetNotice(""); }}>
+                    <option value="">{t.presetAllScreens}</option>
+                    {presetTarget && !monitors.some((item) => item.device === presetTarget) && <option value={presetTarget}>{presetTarget} · {t.missingMonitor}</option>}
+                    {monitors.map((item) => <option key={item.device} value={item.device}>{item.device}{item.primary ? ` · ${t.primary}` : ""}</option>)}
+                  </select>
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {layoutPresets.map((preset) => (
+                    <Button key={preset} variant="outline" onClick={() => arrange(preset)}>{t[preset === "left" ? "presetLeft" : preset === "right" ? "presetRight" : preset === "top" ? "presetTop" : "presetBottom"]}</Button>
+                  ))}
+                  <Button variant="outline" disabled={!presetUndo || layout !== presetUndo.after} onClick={undoPreset}>{t.presetUndo}</Button>
+                </div>
+                {presetNotice && <p role="status" className="text-xs text-muted-foreground">{presetNotice}</p>}
+              </div>
+            )}
             {monitors.length > 0 && <LayoutEditor widgets={widgets} monitors={monitors} selected={widget?.id} t={t} onSelect={setSelected} onChange={change} />}
             {widget && (
               <div className="space-y-4 rounded-xl border border-border p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-semibold">{t.editWidget} · {t[widget.kind]} #{widget.id}</h3>
+                    <h3 className="text-sm font-semibold">{t.editWidget} · {widgetLabel(widget, t[widget.kind])}</h3>
                     {runtime && <p className="text-xs text-muted-foreground">
                       {runtime.placement && !runtime.error ? t.widgetReady : t.widgetStopped}
                       {runtime.placement && ` · ${t.monitorFallback}: ${runtime.placement.monitor}`}
@@ -352,6 +402,10 @@ export function WidgetManager({ locale, t, connected }: Props) {
                     <Button variant="outline" onClick={() => remove(widget.id)}>{t.removeWidget}</Button>
                   </div>
                 </div>
+                <label className="block space-y-1 text-xs">{t.widgetName}
+                  <input className={inputClass} value={widget.name ?? ""} maxLength={64} placeholder={`${t[widget.kind]} #${widget.id}`} onChange={(event) => change({ ...widget, name: event.target.value })} />
+                  <span className="block text-muted-foreground">{t.widgetNameHelp} · {t.widgetFilterKind}: {t[widget.kind]}</span>
+                </label>
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={widget.enabled} onChange={(e) => change({ ...widget, enabled: e.target.checked })} />{t.widgetEnabled}
                 </label>

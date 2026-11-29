@@ -14,3 +14,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0010 — Bounded grouped widget surfaces](0010-grouped-widget-surfaces.md)
 - [0011 — Foreground events and benchmark validation](0011-foreground-events-and-benchmark-validation.md)
 - [0012 — Twenty configured widgets](0012-twenty-widget-capacity.md)
+- [0013 — Widget names and edge layout presets](0013-widget-names-and-edge-presets.md)

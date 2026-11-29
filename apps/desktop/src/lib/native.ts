@@ -72,6 +72,7 @@ export type MetricStyle = (typeof metricStyles)[number];
 export interface WidgetConfig {
   id: number;
   kind: WidgetKind;
+  name?: string;
   enabled: boolean;
   monitor: string;
   x: number;

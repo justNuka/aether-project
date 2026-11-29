@@ -44,7 +44,7 @@ Feature modules should define initialization, start, stop, health, and cleanup s
 
 Use versioned DTOs and validated IPC requests. Emit snapshots on subscription then bounded incremental updates; coalesce noisy native events. No frontend polling of system state unless an API has no event mechanism and the interval is justified. Keep sensitive data out of generic event broadcasts.
 
-The initial presentation-only theme/language settings are stored in WebView localStorage. Widget layout is stored in widgets.json in the Tauri app data directory. Other native module preferences and recovery state must also use an app-specific per-user data/config directory resolved through the platform. Use atomic writes, schema migration and backups; keep recovery metadata separate from ordinary preferences. JSON initially; SQLite only for a demonstrated need. Do not store secrets in plaintext configuration.
+The initial presentation-only theme/language settings are stored in WebView localStorage. Widget layout is stored in widgets.json in the Tauri app data directory. Optional settings-only names do not enter render plans; edge presets transform the settings draft before explicit save (ADR 0013). Other native module preferences and recovery state must also use an app-specific per-user data/config directory resolved through the platform. Use atomic writes, schema migration and backups; keep recovery metadata separate from ordinary preferences. JSON initially; SQLite only for a demonstrated need. Do not store secrets in plaintext configuration.
 
 ## Platform and compatibility
 

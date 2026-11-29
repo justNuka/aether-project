@@ -57,7 +57,7 @@ The intended direction is open source. The maintainer has not selected a license
 
 ### Widget engine preview
 
-Add clocks from Settings > Widgets, select their screen, edit position/size in the layout diagram, and Save and apply. Up to 20 local clock, CPU or RAM instances with four display modes, color, opacity and date/time options. Enabled widgets restore on startup. Clocks, CPU/RAM and direct desktop editing passed earlier targeted checks; grouped rendering has a verified six-widget release benchmark. Twenty-widget load and functional acceptance remain pending. Compatible widgets share bounded surfaces; editing and Normal mode use individual windows.
+Add clocks from Settings > Widgets, select their screen, edit position/size in the layout diagram, and Save and apply. Up to 20 local clock, CPU or RAM instances with four display modes, color, opacity and date/time options. Enabled widgets restore on startup. Clocks, CPU/RAM and direct desktop editing passed earlier targeted checks; grouped rendering has a verified six-widget release benchmark. Twenty-widget targeted Windows acceptance passed; verified grouped benchmarks at 6, 10 and 20 widgets are documented in docs/performance.md. Optional custom names and edge layout presets are available in settings; broader load and compatibility tests remain open. Compatible widgets share bounded surfaces; editing and Normal mode use individual windows.
 
 CPU/RAM use one shared native sampler with graph/ring/bar rendering and 1/2/5-second display refresh. Direct desktop editing temporarily enables interactive move/resize handles; save or cancel to restore normal click-through.
 

@@ -52,6 +52,8 @@ fn default_refresh() -> u8 {
 pub struct WidgetConfig {
     pub id: u32,
     pub kind: WidgetKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub enabled: bool,
     pub monitor: String,
     pub x: u32,
@@ -96,6 +98,9 @@ impl WidgetLayout {
         for widget in &self.widgets {
             if widget.id == 0
                 || !ids.insert(widget.id)
+                || widget.name.encode_utf16().count() > 64
+                || widget.name.trim() != widget.name
+                || widget.name.chars().any(char::is_control)
                 || widget.monitor.is_empty()
                 || widget.monitor.len() > 128
                 || widget.monitor.chars().any(char::is_control)
@@ -288,6 +293,7 @@ mod tests {
         WidgetConfig {
             id: 1,
             kind: WidgetKind::Clock,
+            name: String::new(),
             enabled: true,
             monitor: "missing".into(),
             x: 900,
@@ -502,6 +508,31 @@ mod tests {
             assert!(width <= MAX_SURFACE_EDGE);
             assert!(height <= MAX_SURFACE_EDGE);
             assert!(width * height <= MAX_SURFACE_PIXELS);
+        }
+    }
+
+    #[test]
+    fn custom_name_is_optional_validated_and_preserves_kind() {
+        let mut widget = clock();
+        let legacy = serde_json::to_value(&widget).unwrap();
+        assert!(legacy.get("name").is_none());
+        assert_eq!(
+            serde_json::from_value::<WidgetConfig>(legacy).unwrap().name,
+            ""
+        );
+        widget.name = "Horloge du salon".into();
+        let mut layout = WidgetLayout {
+            widgets: vec![widget],
+            ..WidgetLayout::default()
+        };
+        assert!(layout.validate().is_ok());
+        let bytes = serde_json::to_vec(&layout).unwrap();
+        let restored: WidgetLayout = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restored, layout);
+        assert_eq!(restored.widgets[0].kind, WidgetKind::Clock);
+        for invalid in ["a".repeat(65), " leading".into(), "a\nb".into()] {
+            layout.widgets[0].name = invalid;
+            assert!(layout.validate().is_err());
         }
     }
 
