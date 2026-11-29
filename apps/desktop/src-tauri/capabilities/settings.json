@@ -8,6 +8,7 @@
     "allow-get-desktop-diagnostics",
     "allow-set-preview-surface",
     "allow-get-widgets",
-    "allow-save-widgets"
+    "allow-save-widgets",
+    "allow-edit-widgets"
   ]
 }

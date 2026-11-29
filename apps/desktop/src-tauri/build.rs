@@ -6,6 +6,8 @@ fn main() {
             "set_preview_surface",
             "get_widgets",
             "save_widgets",
+            "edit_widgets",
+            "drag_widget",
         ]));
     tauri_build::try_build(attributes).expect("failed to run Tauri build script");
 }

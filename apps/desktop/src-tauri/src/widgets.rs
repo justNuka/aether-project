@@ -8,10 +8,10 @@ use std::{
         Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use aether_windows::{MonitorInfo, desktop_layer};
+use aether_windows::{MonitorInfo, desktop_layer, metrics::SystemSampler};
 use serde::Serialize;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
@@ -20,7 +20,7 @@ use tauri::{
 
 use crate::{
     desktop::{self, PreviewMode},
-    widget_model::{MAX_FILE_BYTES, Placement, WidgetConfig, WidgetLayout, place},
+    widget_model::{MAX_FILE_BYTES, Placement, WidgetConfig, WidgetKind, WidgetLayout, place},
 };
 
 static NEXT_LABEL: AtomicU64 = AtomicU64::new(1);
@@ -31,11 +31,14 @@ struct RunningWidget {
     window: WebviewWindow,
     attempts: u8,
     last_foreground: Option<bool>,
+    last_metric: Option<Instant>,
+    editing: bool,
 }
 
 #[derive(Default)]
 struct WidgetState {
     loaded: bool,
+    editing: bool,
     layout: WidgetLayout,
     running: BTreeMap<u32, RunningWidget>,
     errors: BTreeMap<u32, String>,
@@ -57,6 +60,7 @@ pub struct WidgetRuntime {
 #[serde(rename_all = "camelCase")]
 pub struct WidgetSnapshot {
     layout: WidgetLayout,
+    editing: bool,
     monitors: Vec<MonitorInfo>,
     runtime: Vec<WidgetRuntime>,
 }
@@ -110,8 +114,10 @@ fn build_widget(
     app: &AppHandle,
     config: &WidgetConfig,
     placement: &Placement,
+    editing: bool,
 ) -> Result<WebviewWindow, String> {
-    let label = format!("widget-{}", NEXT_LABEL.fetch_add(1, Ordering::Relaxed));
+    let prefix = if editing { "widget-edit" } else { "widget" };
+    let label = format!("{prefix}-{}", NEXT_LABEL.fetch_add(1, Ordering::Relaxed));
     // Serialize trusted, validated built-in configuration only. No arbitrary
     // executable code or external URL is accepted from settings.
     let json = serde_json::json!({
@@ -122,31 +128,43 @@ fn build_widget(
         "hour24": config.hour24,
         "seconds": config.seconds,
         "date": config.date,
+        "metricStyle": config.metric_style,
+        "editing": editing,
     });
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("widget.html".into()))
         .initialization_script(format!("window.__AETHER_WIDGET__ = {json};"))
         .title("Aether Widget")
         .decorations(false)
-        .resizable(false)
+        .resizable(editing)
         .shadow(false)
         .transparent(true)
         .skip_taskbar(true)
         .focused(false)
-        .focusable(false)
+        .focusable(editing)
         .visible(false);
-    let builder = match config.mode {
-        PreviewMode::Bottom => builder.always_on_bottom(true),
-        PreviewMode::AlwaysOnTop => builder.always_on_top(true),
+    let builder = match (editing, config.mode) {
+        (true, _) | (false, PreviewMode::AlwaysOnTop) => builder.always_on_top(true),
+        (false, PreviewMode::Bottom) => builder.always_on_bottom(true),
         _ => builder,
     };
     let window = builder.build().map_err(|error| error.to_string())?;
     let result = window
         .set_size(PhysicalSize::new(placement.width, placement.height))
         .and_then(|()| window.set_position(PhysicalPosition::new(placement.x, placement.y)))
-        .and_then(|()| window.set_ignore_cursor_events(true))
+        .and_then(|()| window.set_ignore_cursor_events(!editing))
         .and_then(|()| window.show())
         .map_err(|error| error.to_string())
-        .and_then(|()| desktop::present_on_gui(app, &window, config.mode));
+        .and_then(|()| {
+            desktop::present_on_gui(
+                app,
+                &window,
+                if editing {
+                    PreviewMode::AlwaysOnTop
+                } else {
+                    config.mode
+                },
+            )
+        });
     if let Err(error) = result {
         let _ = window.destroy();
         return Err(error);
@@ -157,6 +175,7 @@ fn build_widget(
 fn destroy_widget(widget: &RunningWidget) -> Result<(), String> {
     if desktop::raw_handle(&widget.window).is_some_and(desktop_layer::is_owned_window) {
         // Hide first so a failed destroy cannot leave an interactive overlay.
+        let _ = widget.window.set_ignore_cursor_events(true);
         let _ = widget.window.hide();
         widget.window.destroy().map_err(|error| error.to_string())?;
     }
@@ -164,7 +183,7 @@ fn destroy_widget(widget: &RunningWidget) -> Result<(), String> {
 }
 
 fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo]) {
-    state.errors.clear();
+    let previous_errors = std::mem::take(&mut state.errors);
     let desired: BTreeMap<_, _> = state
         .layout
         .widgets
@@ -173,10 +192,13 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
         .map(|config| (config.id, config.clone()))
         .collect();
 
+    let editing = state.editing;
     let errors = &mut state.errors;
     state.running.retain(|id, running| {
         let unchanged = desired.get(id).is_some_and(|config| {
-            config == &running.config
+            !previous_errors.contains_key(id)
+                && editing == running.editing
+                && config == &running.config
                 && place(config, monitors).as_ref() == Some(&running.placement)
                 && desktop::raw_handle(&running.window).is_some_and(desktop_layer::is_owned_window)
         });
@@ -198,7 +220,7 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
             state.errors.insert(id, "no monitor available".into());
             continue;
         };
-        match build_widget(app, &config, &placement) {
+        match build_widget(app, &config, &placement, editing) {
             Ok(window) => {
                 state.running.insert(
                     id,
@@ -208,6 +230,8 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
                         window,
                         attempts: 0,
                         last_foreground: None,
+                        last_metric: None,
+                        editing,
                     },
                 );
             }
@@ -238,6 +262,7 @@ fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
         .collect();
     WidgetSnapshot {
         layout: state.layout.clone(),
+        editing: state.editing,
         monitors,
         runtime,
     }
@@ -251,6 +276,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
     let generation = state.generation;
     let app = app.clone();
     std::thread::spawn(move || {
+        let mut sampler = SystemSampler::default();
+        let mut last_sample: Option<Instant> = None;
         loop {
             std::thread::sleep(Duration::from_millis(250));
             if desktop::is_shutting_down() {
@@ -267,6 +294,18 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             let mut failed = Vec::new();
             let state = &mut *state;
             let errors = &state.errors;
+            let now = Instant::now();
+            let wants_metrics = state.running.iter().any(|(id, running)| {
+                running.config.kind != WidgetKind::Clock && !errors.contains_key(id)
+            });
+            let sample = if wants_metrics
+                && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
+            {
+                last_sample = Some(now);
+                Some(sampler.sample())
+            } else {
+                None
+            };
             for (id, running) in &mut state.running {
                 if errors.contains_key(id) {
                     continue;
@@ -283,7 +322,22 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                     running.last_foreground = desktop_foreground;
                     running.attempts = 0;
                 }
-                if !desktop::should_restore(native, desktop_foreground) {
+                if let Some(sample) = sample
+                    && running.config.kind != WidgetKind::Clock
+                    && running.last_metric.is_none_or(|last| {
+                        now.duration_since(last)
+                            >= Duration::from_secs(u64::from(running.config.refresh_seconds))
+                    })
+                {
+                    running.last_metric = Some(now);
+                    if let Ok(json) = serde_json::to_string(&sample) {
+                        // Numeric-only payload into the local bundled renderer.
+                        let _ = running.window.eval(format!(
+                            "window.__AETHER_METRICS__?.({json});"
+                        ));
+                    }
+                }
+                if running.editing || !desktop::should_restore(native, desktop_foreground) {
                     running.attempts = 0;
                     continue;
                 }
@@ -381,6 +435,9 @@ pub async fn save_widgets(
         return Err("application is shutting down".into());
     }
     let monitors = aether_windows::enumerate_monitors().map_err(|error| error.to_string())?;
+    if state.editing {
+        return Err("finish desktop editing first".into());
+    }
     // Do not overwrite a corrupt or unknown-version layout at startup.
     ensure_loaded(&app, &mut state, &monitors)?;
     write_layout(&layout_path(&app)?, &layout)?;
@@ -388,6 +445,153 @@ pub async fn save_widgets(
     reconcile(&app, &mut state, &monitors);
     start_watch(&app, &mut state);
     Ok(snapshot(&state, monitors))
+}
+
+// The caller supplies no target label or coordinates. Only the temporary
+// edit window that initiated the command can start its own native drag.
+#[tauri::command]
+pub fn drag_widget(
+    window: tauri::Window,
+    gate: State<'_, WidgetGate>,
+    resize: bool,
+) -> Result<(), String> {
+    let state = gate.0.try_lock().map_err(|_| "widget engine busy")?;
+    if desktop::is_shutting_down()
+        || !state.editing
+        || !state.running.values().any(|running| {
+            running.editing && running.window.label() == window.label()
+        })
+    {
+        return Err("no active widget edit window".into());
+    }
+    drop(state);
+    if resize {
+        window.start_resize_dragging(tauri_runtime::ResizeDirection::SouthEast)
+    } else {
+        window.start_dragging()
+    }
+    .map_err(|error| error.to_string())
+}
+
+fn edited_layout(
+    state: &WidgetState,
+    monitors: &[MonitorInfo],
+    snap: bool,
+) -> Result<WidgetLayout, String> {
+    let mut layout = state.layout.clone();
+    for config in &mut layout.widgets {
+        let Some(running) = state.running.get(&config.id) else {
+            continue;
+        };
+        if !running.editing || state.errors.contains_key(&config.id) {
+            continue;
+        }
+        let position = running
+            .window
+            .outer_position()
+            .map_err(|error| error.to_string())?;
+        let size = running.window.inner_size().map_err(|error| error.to_string())?;
+        if position.x == running.placement.x
+            && position.y == running.placement.y
+            && size.width == running.placement.width
+            && size.height == running.placement.height
+        {
+            continue;
+        }
+        let next = crate::widget_model::capture_placement(
+            config,
+            monitors,
+            position.x,
+            position.y,
+            size.width,
+            size.height,
+            snap,
+        )
+        .ok_or("no monitor available")?;
+        *config = next;
+    }
+    layout.validate()?;
+    Ok(layout)
+}
+
+fn finish_edit(
+    app: &AppHandle,
+    state: &mut WidgetState,
+    monitors: &[MonitorInfo],
+    commit: bool,
+    snap: bool,
+) -> Result<(), String> {
+    if !state.editing {
+        return Ok(());
+    }
+    let result = if commit {
+        edited_layout(state, monitors, snap).and_then(|layout| {
+            write_layout(&layout_path(app)?, &layout)?;
+            state.layout = layout;
+            Ok(())
+        })
+    } else {
+        Ok(())
+    };
+    // Even a failed save must end the interactive session.
+    state.editing = false;
+    reconcile(app, state, monitors);
+    start_watch(app, state);
+    result
+}
+
+#[tauri::command]
+pub async fn edit_widgets(
+    app: AppHandle,
+    gate: State<'_, WidgetGate>,
+    editing: bool,
+    commit: bool,
+    snap: bool,
+) -> Result<WidgetSnapshot, String> {
+    let mut state = gate.0.try_lock().map_err(|_| "widget engine busy")?;
+    if desktop::is_shutting_down() {
+        return Err("application is shutting down".into());
+    }
+    let monitors = aether_windows::enumerate_monitors().unwrap_or_default();
+    if !editing {
+        finish_edit(&app, &mut state, &monitors, commit, snap)?;
+    } else if !state.editing {
+        if !app
+            .get_webview_window("settings")
+            .is_some_and(|window| window.is_visible().unwrap_or(false))
+        {
+            return Err("settings window is not visible".into());
+        }
+        if monitors.is_empty() {
+            return Err("no monitor available".into());
+        }
+        ensure_loaded(&app, &mut state, &monitors)?;
+        if !state.layout.widgets.iter().any(|widget| widget.enabled) {
+            return Err("no enabled widgets".into());
+        }
+        state.editing = true;
+        reconcile(&app, &mut state, &monitors);
+        if !state.running.values().any(|running| running.editing) {
+            finish_edit(&app, &mut state, &monitors, false, false)?;
+            return Err("no editable widget could be created".into());
+        }
+        start_watch(&app, &mut state);
+    }
+    Ok(snapshot(&state, monitors))
+}
+
+// Called from the settings close event. Never wait on the GUI thread.
+pub fn cancel_edit_on_hide(app: AppHandle) {
+    std::thread::spawn(move || {
+        let gate = app.state::<WidgetGate>();
+        let Ok(mut state) = gate.0.lock() else {
+            return;
+        };
+        if state.editing && !desktop::is_shutting_down() {
+            let monitors = aether_windows::enumerate_monitors().unwrap_or_default();
+            let _ = finish_edit(&app, &mut state, &monitors, false, false);
+        }
+    });
 }
 
 pub fn shutdown(app: &AppHandle) {

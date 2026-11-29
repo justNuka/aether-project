@@ -32,7 +32,10 @@ fn main() {
             {
                 // The tray remains available to reopen the settings window.
                 match window.hide() {
-                    Ok(()) => api.prevent_close(),
+                    Ok(()) => {
+                        api.prevent_close();
+                        widgets::cancel_edit_on_hide(window.app_handle().clone());
+                    }
                     Err(error) => {
                         eprintln!("could not hide settings: {error}");
                         desktop::request_shutdown(window.app_handle().clone());
@@ -45,7 +48,9 @@ fn main() {
             desktop::get_desktop_diagnostics,
             desktop::set_preview_surface,
             widgets::get_widgets,
-            widgets::save_widgets
+            widgets::save_widgets,
+            widgets::edit_widgets,
+            widgets::drag_widget
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Aether Desktop");

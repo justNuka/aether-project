@@ -85,3 +85,14 @@ The PR #9 follow-up passed all eight manual checks: activation, application occl
 7. Measure the process tree with zero, one, three and six widgets, settings shown/hidden, and seconds enabled/disabled. Do not claim the performance budget is met until measured.
 
 Layout is stored under the per-user Tauri application data directory (normally %APPDATA%\\com.aetherproject.desktop\\widgets.json on Windows). It uses a versioned JSON document and same-directory temporary-file replacement. Direct desktop drag editing and system metrics are not included in this slice.
+
+## CPU/RAM and direct desktop editing regression
+
+The previous clock-only slice passed all 19 reported manual checks. Re-run core clock regression after updating and confirm the saved layout opens with default metric options (no migration necessary).
+
+1. Add CPU and RAM, apply, compare idle/load trends with Task Manager. The CPU first sample is unavailable until a delta is available; RAM reports used/total physical GiB and available memory. Test 1, 2 and 5 second refresh and graph/ring/bar, duplicate and remove each metric widget. Check for stale values and ensure no collection while all metric widgets are disabled.
+2. Save the normal layout, enter Edit on desktop, move a clock using its Move handle and resize using the bottom-right handle. Move a metric widget onto the secondary screen, including negative desktop coordinates. Save positions and exit. Verify selected display, geometry and the 16 px snap on commit. Repeat with snap disabled. Small rounding/visible border differences are possible with mixed DPI.
+3. Enter again, move a widget, cancel, and confirm saved layout/normal Z-order and click-through are restored. Repeat while closing settings with X; reopen settings from the tray and confirm editing is off. Quit from tray during edit mode and check that no windows or processes remain. Relaunch and confirm unsaved editing changes were not persisted.
+4. Repeat Win+D with a clock, CPU and RAM; confirm noninteractive normal overlays, mode behavior, and focus stability. Restart Explorer only as an explicit test. Measure process-tree RAM and CPU at idle with zero/one/three/six widgets, including clock-only and CPU/RAM, before raising the six-instance limit.
+
+The 16 px grid is applied on Save, not while dragging. CPU is processor time, not necessarily identical to Task Manager's displayed CPU utility. GetSystemTimes is processor-group limited on systems with >64 logical processors. Direct editing uses temporary interactive windows, so normal desktop click-through is intentionally disabled only for them during the edit session.

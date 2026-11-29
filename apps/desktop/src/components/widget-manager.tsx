@@ -3,10 +3,10 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { messages } from "@/lib/i18n";
 import {
-  getWidgets, saveWidgets, widgetColors,
-  type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetLayout, type WidgetSnapshot,
+  getWidgets, saveWidgets, editWidgets, widgetColors, widgetKinds, metricStyles,
+  type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetKind, type WidgetLayout, type WidgetSnapshot,
 } from "@/lib/native";
-import { createClock, fitWidget, maxWidgets, nextWidgetId } from "@/lib/widget-layout";
+import { createWidget, fitWidget, maxWidgets, nextWidgetId } from "@/lib/widget-layout";
 
 interface Props {
   locale: "en" | "fr";
@@ -77,7 +77,7 @@ function LayoutEditor({ widget, monitor, t, onChange }: {
           onPointerDown={(event) => start(event, false)}
           onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
           <span className="pointer-events-none overflow-hidden text-ellipsis whitespace-nowrap text-[clamp(8px,1.7vw,18px)] font-semibold">
-            {widget.hour24 ? "23:42" : "11:42"}{widget.seconds ? ":08" : ""}{!widget.hour24 ? " PM" : ""}
+            {widget.kind === "clock" ? (widget.hour24 ? "23:42" : "11:42") + (widget.seconds ? ":08" : "") + (!widget.hour24 ? " PM" : "") : t[widget.kind]}
           </span>
           <span title={t.widgetResize} className="absolute bottom-0 right-0 size-4 cursor-nwse-resize touch-none rounded-tl border-l border-t border-white/80 bg-white/30"
             onPointerDown={(event) => start(event, true)} />
@@ -93,6 +93,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [snap, setSnap] = useState(true);
   const reload = useCallback(async () => {
     setBusy(true);
     setError("");
@@ -111,17 +112,24 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const widget = widgets.find((item) => item.id === selected) ?? widgets[0];
   const monitor = monitors.find((item) => item.device === widget?.monitor) ?? primary;
   const dirty = layout !== null && JSON.stringify(layout) !== JSON.stringify(snapshot?.layout);
+  const editing = snapshot?.editing ?? false;
+  useEffect(() => {
+    if (!editing || busy) return;
+    const refresh = () => { void reload(); };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [editing, busy, reload]);
   const runtime = snapshot?.runtime.find((item) => item.id === widget?.id);
 
   function change(next: WidgetConfig) {
     setLayout((old) => old && ({ ...old, widgets: old.widgets.map((item) => item.id === next.id ? next : item) }));
   }
-  function add(source?: WidgetConfig) {
+  function add(kind: WidgetKind, source?: WidgetConfig) {
     if (!layout || !primary || widgets.length >= maxWidgets) return;
     const id = nextWidgetId(widgets);
     const target = source ? monitors.find((item) => item.device === source.monitor) ?? primary : primary;
     const next = source ? fitWidget({ ...source, id, x: source.x + 24, y: source.y + 24 }, target)
-      : createClock(id, target, locale);
+      : createWidget(id, target, locale, kind);
     setLayout({ ...layout, widgets: [...widgets, next] });
     setSelected(id);
   }
@@ -140,6 +148,24 @@ export function WidgetManager({ locale, t, connected }: Props) {
     finally { setBusy(false); }
   }
 
+  async function toggleEdit(start: boolean, commit = false) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const value = await editWidgets(start, commit, snap);
+      setSnapshot(value);
+      setLayout(value.layout);
+    } catch (reason) {
+      try {
+        const value = await getWidgets();
+        setSnapshot(value);
+        setLayout(value.layout);
+      } catch { /* retain state so the user can retry exit */ }
+      setError(`${t.desktopEditError} (${String(reason)})`);
+    } finally { setBusy(false); }
+  }
+
   return (
     <Card aria-labelledby="widgets-heading">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -149,24 +175,49 @@ export function WidgetManager({ locale, t, connected }: Props) {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={!connected || busy || dirty} onClick={() => void reload()}>{t.reloadWidgets}</Button>
-          <Button disabled={!connected || !layout || busy} onClick={() => void apply()}>{t.saveWidgets}</Button>
+          <Button disabled={!connected || !layout || busy || editing} onClick={() => void apply()}>{t.saveWidgets}</Button>
         </div>
       </div>
+      {connected && layout && (
+        <div className="mt-4 space-y-3 rounded-xl border border-border p-4">
+          <h3 className="text-sm font-semibold">{editing ? t.desktopEditActive : t.desktopEdit}</h3>
+          <p className="text-xs text-muted-foreground">{t.desktopEditHelp}</p>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={snap} onChange={(event) => setSnap(event.target.checked)} disabled={busy} />{t.desktopEditSnap}
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {editing ? (
+              <>
+                <Button disabled={busy} onClick={() => void toggleEdit(false, true)}>{t.desktopEditFinish}</Button>
+                <Button variant="outline" disabled={busy} onClick={() => void toggleEdit(false)}>{t.desktopEditCancel}</Button>
+              </>
+            ) : (
+              <Button variant="outline" disabled={busy || dirty || !widgets.some((item) => item.enabled)} onClick={() => void toggleEdit(true)}>{t.desktopEdit}</Button>
+            )}
+          </div>
+        </div>
+      )}
       {error && <p role="alert" className="mt-3 break-words text-sm">{t.widgetError} ({error})</p>}
       {snapshot?.runtime.filter((item) => item.error).map((item) => (
         <p key={item.id} role="alert" className="mt-2 break-words text-xs">#{item.id} · {t.widgetRuntimeError}: {item.error}</p>
       ))}
       {!connected ? <p className="mt-4 text-sm text-muted-foreground">{t.preview}</p> :
         !layout ? <p className="mt-4 text-sm text-muted-foreground">{busy ? t.checking : t.widgetError}</p> : (
-          <fieldset disabled={busy} className="mt-5 space-y-5">
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-4">
-              <div>
-                <p className="text-xs text-muted-foreground">{t.widgetCatalog}</p>
-                <p className="font-semibold">{t.clock}</p>
-                <p className="text-xs text-muted-foreground">{t.clockHelp}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{widgets.length}/{maxWidgets} · {t.widgetLimit}</p>
+          <fieldset disabled={busy || editing} className="mt-5 space-y-5">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">{t.widgetCatalog}</h3>
+                <span className="text-xs text-muted-foreground">{widgets.length}/{maxWidgets} · {t.widgetLimit}</span>
               </div>
-              <Button disabled={!primary || widgets.length >= maxWidgets} onClick={() => add()}>{t.addClock}</Button>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {widgetKinds.map((kind) => (
+                  <div key={kind} className="flex flex-col gap-2 rounded-xl border border-border p-3">
+                    <p className="font-semibold">{t[kind]}</p>
+                    <p className="flex-1 text-xs text-muted-foreground">{t[kind === "clock" ? "clockHelp" : kind === "cpu" ? "cpuHelp" : "ramHelp"]}</p>
+                    <Button disabled={!primary || widgets.length >= maxWidgets} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : "addRam"]}</Button>
+                  </div>
+                ))}
+              </div>
             </div>
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -177,7 +228,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
                 <div className="mt-3 flex flex-wrap gap-2">
                   {widgets.map((item) => (
                     <Button key={item.id} variant={widget?.id === item.id ? "default" : "outline"} aria-pressed={widget?.id === item.id} onClick={() => setSelected(item.id)}>
-                      {t.clock} #{item.id}{!item.enabled ? ` · ${t.disabled}` : ""}
+                      {t[item.kind]} #{item.id}{!item.enabled ? ` · ${t.disabled}` : ""}
                     </Button>
                   ))}
                 </div>
@@ -187,7 +238,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
               <div className="space-y-4 rounded-xl border border-border p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-semibold">{t.editWidget} · {t.clock} #{widget.id}</h3>
+                    <h3 className="text-sm font-semibold">{t.editWidget} · {t[widget.kind]} #{widget.id}</h3>
                     {runtime && <p className="text-xs text-muted-foreground">
                       {runtime.placement ? t.widgetReady : t.widgetStopped}
                       {runtime.placement && ` · ${t.monitorFallback}: ${runtime.placement.monitor}`}
@@ -195,7 +246,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
                     {runtime?.error && <p role="alert" className="text-xs">{t.widgetRuntimeError}: {runtime.error}</p>}
                   </div>
                   <div className="flex gap-2">
-                    <Button variant="outline" disabled={!primary || widgets.length >= maxWidgets} onClick={() => add(widget)}>{t.duplicateWidget}</Button>
+                    <Button variant="outline" disabled={!primary || widgets.length >= maxWidgets} onClick={() => add(widget.kind, widget)}>{t.duplicateWidget}</Button>
                     <Button variant="outline" onClick={() => remove(widget.id)}>{t.removeWidget}</Button>
                   </div>
                 </div>
@@ -243,13 +294,26 @@ export function WidgetManager({ locale, t, connected }: Props) {
                       <option value="fr">Français</option><option value="en">English</option>
                     </select>
                   </label>
-                  <div className="flex flex-col gap-2 text-sm">
+                  {widget.kind === "clock" ? <div className="flex flex-col gap-2 text-sm">
                     {([["hour24", t.clock24], ["seconds", t.clockSeconds], ["date", t.clockDate]] as const).map(([key, label]) => (
                       <label key={key} className="flex items-center gap-2">
                         <input type="checkbox" checked={widget[key]} onChange={(e) => change({ ...widget, [key]: e.target.checked })} />{label}
                       </label>
                     ))}
-                  </div>
+                  </div> : (
+                    <div className="space-y-3">
+                      <label className="block space-y-1 text-xs">{t.metricStyle}
+                        <select className={inputClass} value={widget.metricStyle} onChange={(e) => change({ ...widget, metricStyle: e.target.value as WidgetConfig["metricStyle"] })}>
+                          {metricStyles.map((style) => <option key={style} value={style}>{t[style]}</option>)}
+                        </select>
+                      </label>
+                      <label className="block space-y-1 text-xs">{t.metricRefresh}
+                        <select className={inputClass} value={widget.refreshSeconds} onChange={(e) => change({ ...widget, refreshSeconds: Number(e.target.value) as WidgetConfig["refreshSeconds"] })}>
+                          {[1, 2, 5].map((seconds) => <option key={seconds} value={seconds}>{seconds} s</option>)}
+                        </select>
+                      </label>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
