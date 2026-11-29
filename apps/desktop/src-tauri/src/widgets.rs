@@ -23,8 +23,8 @@ use tauri::{
 use crate::{
     desktop::{self, PreviewMode},
     widget_model::{
-        MAX_FILE_BYTES, MAX_WIDGETS, Placement, SurfaceMember, SurfacePlan, TemperatureSource, WidgetKind,
-        WidgetLayout, place, plan_surfaces,
+        MAX_FILE_BYTES, MAX_WIDGETS, Placement, SurfaceMember, SurfacePlan, TemperatureSource,
+        WidgetKind, WidgetLayout, place, plan_surfaces,
     },
 };
 
@@ -453,22 +453,10 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
     let has_desktop = state.running.values().any(|surface| {
         !surface.plan.editing && surface.plan.mode == PreviewMode::Desktop
     });
-    let wants_gpu = state.running.values().any(|surface| {
-        surface.plan.members.iter().any(|member| {
-            member.config.kind == WidgetKind::Gpu
-                || (member.config.kind == WidgetKind::Temperature
-                    && member.config.temperature_source == TemperatureSource::Gpu)
-        })
-    });
-    let wants_zones = state.running.values().any(|surface| {
-        surface.plan.members.iter().any(|member| {
-            member.config.kind == WidgetKind::Temperature
-                && member.config.temperature_source == TemperatureSource::ThermalZone
-        })
-    });
     let app = app.clone();
     std::thread::spawn(move || {
-        let mut hardware = HardwareReader::start(wants_gpu, wants_zones);
+        let mut hardware: Option<HardwareReader> = None;
+        let mut hardware_demand = None;
         let focus = FocusWake::new(has_desktop);
         if has_desktop {
             eprintln!("widget foreground events active: {}", focus.active());
@@ -512,15 +500,37 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         .iter()
                         .any(|member| member.config.kind != WidgetKind::Clock)
             });
-            if hardware.is_some()
-                && !state.running.iter().any(|(id, running)| {
-                    !errors.contains_key(id)
-                        && running.plan.members.iter().any(|member| {
-                            matches!(member.config.kind, WidgetKind::Gpu | WidgetKind::Temperature)
-                        })
-                })
-            {
+            let hardware_members = state
+                .running
+                .iter()
+                .filter(|(id, _)| !errors.contains_key(id))
+                .flat_map(|(_, running)| &running.plan.members)
+                .map(|member| &member.config)
+                .filter(|config| matches!(config.kind, WidgetKind::Gpu | WidgetKind::Temperature));
+            let mut demand = (false, false, 5u8);
+            for config in hardware_members {
+                if config.kind == WidgetKind::Gpu
+                    || config.temperature_source == TemperatureSource::Gpu
+                {
+                    demand.0 = true;
+                } else {
+                    demand.1 = true;
+                }
+                demand.2 = demand.2.min(config.refresh_seconds);
+            }
+            let next_demand = (demand.0 || demand.1).then_some(demand);
+            if hardware_demand != next_demand {
                 hardware = None;
+                hardware_demand = next_demand;
+            }
+            if hardware.is_none()
+                && let Some((gpu, zones, seconds)) = hardware_demand
+            {
+                hardware = HardwareReader::start(
+                    gpu,
+                    zones,
+                    Duration::from_secs(u64::from(seconds)),
+                );
             }
             let sample = if wants_metrics
                 && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
@@ -530,6 +540,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             } else {
                 None
             };
+            let hardware_sample = sample.and_then(|_| hardware.as_ref().map(HardwareReader::latest));
             for (id, running) in &mut state.running {
                 if errors.contains_key(id) {
                     continue;
@@ -567,7 +578,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                             "sample": {
                                 "cpu": sample.cpu,
                                 "memory": sample.memory,
-                                "hardware": hardware.as_ref().map(HardwareReader::latest),
+                                "hardware": hardware_sample,
                             }
                         });
                         if running

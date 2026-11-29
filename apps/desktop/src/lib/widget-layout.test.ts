@@ -26,6 +26,8 @@ describe("widget layout", () => {
   it("creates distinct metric defaults", () => {
     expect(createWidget(1, monitor, "fr", "cpu").metricStyle).toBe("graph");
     expect(createWidget(2, monitor, "fr", "ram").metricStyle).toBe("ring");
+    expect(createWidget(3, monitor, "fr", "gpu").color).toBe("green");
+    expect(createWidget(4, monitor, "fr", "temperature").kind).toBe("temperature");
   });
   it("finds an unused bounded identifier", () => {
     expect(nextWidgetId([createClock(1, monitor, "fr"), createClock(3, monitor, "fr")])).toBe(2);

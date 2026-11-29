@@ -115,7 +115,8 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       const thermalZone = config.temperatureSource === "thermalZone";
       label.textContent = isTemperature
         ? thermalZone ? (fr ? "Zone thermique" : "Thermal zone") : (fr ? "Température GPU" : "GPU temperature")
-        : config.kind.toUpperCase();
+        : config.kind === "gpu" ? (fr ? "GPU · moteur max." : "GPU · busiest engine") : config.kind.toUpperCase();
+      if (config.kind === "gpu") detail.dataset.gpu = "true";
       graph.toggleAttribute("hidden", config.metricStyle !== "graph");
       ring.hidden = config.metricStyle !== "ring";
       bar.hidden = config.metricStyle !== "bar";
@@ -129,7 +130,6 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       const markUnavailable = () => {
         setText(value, "—");
         setText(detail, unavailable);
-        detail.removeAttribute("title");
         if (config.metricStyle === "graph") {
           history.length = 0;
           line.removeAttribute("points");
@@ -138,6 +138,13 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
         } else {
           fill.style.width = "0%";
         }
+      };
+      const gpuDetail = (hardware: SystemSample["hardware"]) => {
+        const bytes = (value: number | null | undefined) => value == null ? "—" : `${gib(value)} GiB`;
+        const mhz = hardware?.gpuMemoryMhz == null ? "—" : `${fmt.format(hardware.gpuMemoryMhz)} MHz`;
+        return fr
+          ? `Dédiée : ${bytes(hardware?.gpuDedicatedBytes)} · Partagée : ${bytes(hardware?.gpuSharedBytes)}\nMémoire max. : ${mhz}`
+          : `Dedicated: ${bytes(hardware?.gpuDedicatedBytes)} · Shared: ${bytes(hardware?.gpuSharedBytes)}\nMax memory: ${mhz}`;
       };
       receivers.set(config.id, (sample) => {
         window.clearTimeout(staleTimer);
@@ -150,6 +157,7 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
           : memory && memory.total > 0 ? (memory.total - memory.available) * 100 / memory.total : null;
         if (reading === null || !Number.isFinite(reading)) {
           markUnavailable();
+          if (config.kind === "gpu" && hardware) setText(detail, gpuDetail(hardware));
           return;
         }
         // Temperature visualization uses a fixed 0–120 °C scale, not
@@ -157,12 +165,7 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
         const level = Math.max(0, Math.min(100, isTemperature ? reading / 120 * 100 : reading));
         setText(value, isTemperature ? `${fmt.format(reading)} °C` : `${fmt.format(level)}%`);
         if (config.kind === "gpu") {
-          const parts = [fr ? "Moteur max." : "Busiest engine"];
-          if (hardware?.gpuDedicatedBytes != null) parts.push(`${gib(hardware.gpuDedicatedBytes)} GiB ${fr ? "dédiée" : "dedicated"}`);
-          if (hardware?.gpuSharedBytes != null) parts.push(`${gib(hardware.gpuSharedBytes)} GiB ${fr ? "partagée" : "shared"}`);
-          if (hardware?.gpuMemoryMhz != null) parts.push(`${fmt.format(hardware.gpuMemoryMhz)} MHz ${fr ? "mémoire max." : "max memory"}`);
-          setText(detail, parts.join(" · "));
-          detail.title = parts.join(" · ");
+          setText(detail, gpuDetail(hardware));
         } else if (isTemperature) {
           setText(detail, fr ? "Max. relevé · échelle 0–120 °C" : "Highest reported · 0–120 °C scale");
         } else {
