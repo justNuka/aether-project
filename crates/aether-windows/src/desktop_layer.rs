@@ -213,8 +213,7 @@ pub fn inspect_preview(handle: isize, host: Option<DesktopHost>) -> Option<Nativ
         Some(NativePreviewState {
             visible: IsWindowVisible(hwnd) != 0,
             minimized: IsIconic(hwnd) != 0,
-            click_through: GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT as isize
-                != 0,
+            click_through: GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT as isize != 0,
             attached: host.is_some_and(|host| is_attached(handle, host)),
             shown: GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE as isize != 0,
         })
