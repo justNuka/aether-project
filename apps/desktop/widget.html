@@ -8,19 +8,19 @@
   <body>
     <template id="widget-template">
       <article class="widget-tile">
-    <main class="clock" hidden>
-      <div class="time"></div>
-      <div class="date"></div>
-      <div class="metric" hidden>
-        <div class="metric-label"></div>
-        <div class="metric-value">—</div>
-        <svg class="metric-graph" viewBox="0 0 100 30" preserveAspectRatio="none" hidden><polyline class="metric-line" fill="none" vector-effect="non-scaling-stroke" /></svg>
-        <div class="metric-ring" hidden></div>
-        <div class="metric-bar" hidden><div class="metric-fill"></div></div>
-        <div class="metric-detail"></div>
-      </div>
-    </main>
-    <div class="edit-layer" hidden><button class="move-handle" type="button"></button><button class="resize-handle" type="button" aria-label="Resize">↘</button><span class="edit-error" role="alert"></span></div>
+        <div class="clock" hidden>
+          <div class="time"></div>
+          <div class="date"></div>
+          <div class="metric" hidden>
+            <div class="metric-label"></div>
+            <div class="metric-value">—</div>
+            <svg class="metric-graph" viewBox="0 0 100 30" preserveAspectRatio="none" hidden><polyline class="metric-line" fill="none" vector-effect="non-scaling-stroke" /></svg>
+            <div class="metric-ring" hidden></div>
+            <div class="metric-bar" hidden><div class="metric-fill"></div></div>
+            <div class="metric-detail"></div>
+          </div>
+        </div>
+        <div class="edit-layer" hidden><button class="move-handle" type="button"></button><button class="resize-handle" type="button" aria-label="Resize">↘</button><span class="edit-error" role="alert"></span></div>
       </article>
     </template>
     <script type="module" src="/src/widget.ts"></script>

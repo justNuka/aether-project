@@ -20,8 +20,10 @@ use tauri::{
 
 use crate::{
     desktop::{self, PreviewMode},
-    widget_model::{MAX_FILE_BYTES, Placement, SurfaceMember, SurfacePlan, WidgetKind, WidgetLayout, place,
-        plan_surfaces},
+    widget_model::{
+        MAX_FILE_BYTES, Placement, SurfaceMember, SurfacePlan, WidgetKind, WidgetLayout, place,
+        plan_surfaces,
+    },
 };
 
 static NEXT_LABEL: AtomicU64 = AtomicU64::new(1);
@@ -244,11 +246,7 @@ fn destroy_widget(widget: &RunningWidget) -> Result<(), String> {
     Ok(())
 }
 
-fn mark_surface_error(
-    errors: &mut BTreeMap<u32, String>,
-    plan: &SurfacePlan,
-    error: &str,
-) {
+fn mark_surface_error(errors: &mut BTreeMap<u32, String>, plan: &SurfacePlan, error: &str) {
     for member in &plan.members {
         errors.insert(member.config.id, error.to_owned());
     }
@@ -256,29 +254,27 @@ fn mark_surface_error(
 
 fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo]) {
     let previous_errors = std::mem::take(&mut state.errors);
-    let members = state
-        .layout
-        .widgets
-        .iter()
-        .filter(|config| config.enabled)
-        .filter_map(|config| match place(config, monitors) {
-            Some(placement) => Some(SurfaceMember {
+    let mut members = Vec::new();
+    for config in state.layout.widgets.iter().filter(|config| config.enabled) {
+        if let Some(placement) = place(config, monitors) {
+            members.push(SurfaceMember {
                 config: config.clone(),
                 placement,
-            }),
-            None => {
-                state.errors.insert(config.id, "no monitor available".into());
-                None
-            }
-        })
-        .collect();
+            });
+        } else {
+            state.errors.insert(config.id, "no monitor available".into());
+        }
+    }
     let plans = plan_surfaces(members, state.editing, individual_renderer());
     let mut desired: BTreeMap<_, _> = plans.into_iter().map(|plan| (plan.key(), plan)).collect();
     let errors = &mut state.errors;
     state.running.retain(|id, running| {
         let unchanged = desired.get(id).is_some_and(|plan| {
             plan == &running.plan
-                && !plan.members.iter().any(|member| previous_errors.contains_key(&member.config.id))
+                && !plan
+                    .members
+                    .iter()
+                    .any(|member| previous_errors.contains_key(&member.config.id))
                 && desktop::raw_handle(&running.window).is_some_and(desktop_layer::is_owned_window)
         });
         if unchanged {
@@ -296,7 +292,9 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
     for plan in desired.into_values() {
         // Never create duplicate surfaces if destruction of an old one failed.
         if state.running.values().any(|running| {
-            plan.members.iter().any(|member| running.plan.contains(member.config.id))
+            plan.members
+                .iter()
+                .any(|member| running.plan.contains(member.config.id))
         }) {
             mark_surface_error(errors, &plan, "previous widget surface cleanup failed");
             continue;
@@ -335,12 +333,17 @@ fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
             WidgetRuntime {
                 id,
                 placement: surface.and_then(|item| {
-                    item.plan.members.iter().find(|member| member.config.id == id)
+                    item.plan
+                        .members
+                        .iter()
+                        .find(|member| member.config.id == id)
                         .map(|member| member.placement.clone())
                 }),
                 error: state.errors.get(&id).cloned(),
                 warning: surface.and_then(|item| {
-                    item.recovery.promotion_retry_at.map(|_| "promotionDeferred")
+                    item.recovery
+                        .promotion_retry_at
+                        .map(|_| "promotionDeferred")
                 }),
                 surface_label: surface.map(|item| item.window.label().to_owned()),
             }
@@ -385,7 +388,11 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             let now = Instant::now();
             let wants_metrics = state.running.iter().any(|(id, running)| {
                 !errors.contains_key(id)
-                    && running.plan.members.iter().any(|member| member.config.kind != WidgetKind::Clock)
+                    && running
+                        .plan
+                        .members
+                        .iter()
+                        .any(|member| member.config.kind != WidgetKind::Clock)
             });
             let sample = if wants_metrics
                 && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
