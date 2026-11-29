@@ -144,6 +144,54 @@ pub fn place(widget: &WidgetConfig, monitors: &[MonitorInfo]) -> Option<Placemen
     })
 }
 
+// Capture physical window geometry on the screen with greatest overlap;
+// if entirely outside the work areas, choose the nearest work-area center.
+pub fn capture_placement(
+    widget: &WidgetConfig,
+    monitors: &[MonitorInfo],
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    snap: bool,
+) -> Option<WidgetConfig> {
+    let left = i64::from(x);
+    let top = i64::from(y);
+    let right = left + i64::from(width);
+    let bottom = top + i64::from(height);
+    let monitor = monitors
+        .iter()
+        .filter(|monitor| monitor.work_area.width > 0 && monitor.work_area.height > 0)
+        .max_by_key(|monitor| {
+            let area = monitor.work_area;
+            let ax = i64::from(area.x);
+            let ay = i64::from(area.y);
+            let ar = ax + i64::from(area.width);
+            let ab = ay + i64::from(area.height);
+            let overlap_x = (right.min(ar) - left.max(ax)).max(0);
+            let overlap_y = (bottom.min(ab) - top.max(ay)).max(0);
+            let distance = (left + right - ax - ar).abs() + (top + bottom - ay - ab).abs();
+            (i128::from(overlap_x) * i128::from(overlap_y), -distance)
+        })?;
+    let area = monitor.work_area;
+    let grid = |value: u32| {
+        if snap {
+            value.saturating_add(8) / 16 * 16
+        } else {
+            value
+        }
+    };
+    let mut next = widget.clone();
+    next.monitor = monitor.device.clone();
+    next.width = grid(width.clamp(160, 1600)).clamp(160, 1600);
+    next.height = grid(height.clamp(80, 900)).clamp(80, 900);
+    next.x = grid((left - i64::from(area.x)).clamp(0, 32768) as u32)
+        .min(area.width.saturating_sub(next.width));
+    next.y = grid((top - i64::from(area.y)).clamp(0, 32768) as u32)
+        .min(area.height.saturating_sub(next.height));
+    Some(next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +269,27 @@ mod tests {
             ..WidgetLayout::default()
         };
         assert!(layout.validate().is_err());
+    }
+
+    #[test]
+    fn desktop_edit_captures_negative_monitor_coordinates() {
+        let area = Bounds {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let monitor = MonitorInfo {
+            device: "secondary".into(),
+            primary: false,
+            bounds: area,
+            work_area: area,
+            dpi_x: Some(96),
+            dpi_y: Some(96),
+        };
+        let next = capture_placement(&clock(), &[monitor], -1819, 101, 301, 149, true).unwrap();
+        assert_eq!(next.monitor, "secondary");
+        assert_eq!((next.x, next.y, next.width, next.height), (96, 96, 304, 144));
     }
 
     #[test]
