@@ -55,3 +55,9 @@ English code/docs, TypeScript strict mode, Rust 2024, stable supported dependenc
 ### Desktop overlay regression
 
 Test with Wallpaper Engine running, then fully exited if necessary. Verify visible rendering on the uncovered desktop, no repeated focus loss, applications covering the overlay, repeated Win+D with recovery, and correct click-through. The desktop foreground flag is advisory; the expected attached flag is false. Retest Background, Normal, Always on top and tray Quit. Record Windows build and actual terminal messages if any test fails.
+
+### 0.1.2 acceptance and remaining Show desktop issue
+
+Manual tester confirmed visible independent overlay, application occlusion, click-through, no repeated focus loss, coexistence with Wallpaper Engine, Explorer restart and tray Quit. The preview still disappears on the first Win+D and returns only on the second. Do not treat visibility while Show desktop is active as validated. This is an observed limitation of the current overlay, not evidence of actual HWND minimization.
+
+To distinguish minimization/hidden style from occlusion, activate Desktop (overlay), focus an application, press Win+D, wait five seconds without changing focus, then press Win+D again and wait five seconds. Collect the terminal lines beginning with `desktop state (foreground, visible, minimized, shown)`. They log changed boolean tuples only, with no window titles or third-party content. A visible native HWND can still be occluded. Repeat once with Wallpaper Engine if desired. No renderer changes are included in this diagnostic patch.
