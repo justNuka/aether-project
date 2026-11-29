@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { DesktopDiagnostics } from "@/components/desktop-diagnostics";
+import { WidgetManager } from "@/components/widget-manager";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { messages } from "@/lib/i18n";
@@ -96,7 +97,7 @@ export function App() {
           </div>
         </div>
         <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-          {t.foundation} · {status?.version ?? "0.1.2"}
+          {t.foundation} · {status?.version ?? "0.2.0"}
         </span>
       </header>
 
@@ -197,6 +198,8 @@ export function App() {
             ))}
           </dl>
         </Card>
+
+        <WidgetManager locale={preferences.locale} t={t} connected={native.kind === "connected"} />
 
         <DesktopDiagnostics t={t} connected={native.kind === "connected"} />
 

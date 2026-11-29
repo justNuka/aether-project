@@ -1,6 +1,6 @@
 # Architecture
 
-Status: desktop engine prototype. The host exposes read-only status and monitor diagnostics plus a narrow opt-in preview command to settings.
+Status: widget engine prototype. The host exposes read-only diagnostics, opt-in preview commands and validated local widget layout commands to settings.
 
 ## Boundaries
 
@@ -19,7 +19,7 @@ flowchart TD
 - Core: domain state, module lifecycle, configuration and interfaces independent of Windows/Tauri where practical.
 - Windows adapter: native resources, monitor/window enumeration, events and later shell integration; isolate unsafe code.
 - Frontend: React views, accessible interactions, theme tokens and localized strings. No direct system mutation.
-- Rendering: start with WebView2 for settings and one experimental surface. Evaluate native Direct2D/DirectComposition only if measurement identifies a bottleneck. Never assume a WebView per widget scales.
+- Rendering: WebView2 for settings, experimental preview and a bounded initial catalog of independent clock widgets. Measure per-instance overhead before increasing the six-widget limit or selecting grouped/native rendering.
 
 ## Initial physical layout
 
@@ -36,7 +36,7 @@ The root Cargo and pnpm workspaces are scaffolded. aether-core exposes a read-on
 
 ## Lifecycle
 
-Start in a safe state with native shell unchanged. Acquire a per-user single-instance guard before shell changes. Load and validate versioned configuration. Restore unfinished transactions before enabling modules. Enable modules explicitly, in dependency order; stop in reverse order and cancel workers. Closing settings hides the window while retaining the tray process and the settings WebView. Releasing the hidden WebView is a future measured optimization. The single-instance plugin reopens the existing settings window; the tray Quit action exits the application. The optional preview is created only on request and destroyed on disable, without an IPC capability or JavaScript. All preview modes use independent windows. Desktop mode shares the bottommost renderer with Background and adds best-effort desktop-return recovery. Requested/effective modes and native diagnostics are exposed to settings.
+Start in a safe state with native shell unchanged. Acquire a per-user single-instance guard before shell changes. Load and validate versioned configuration. Restore unfinished transactions before enabling modules. Enable modules explicitly, in dependency order; stop in reverse order and cancel workers. Closing settings hides the window while retaining the tray process and the settings WebView. Releasing the hidden WebView is a future measured optimization. The single-instance plugin reopens the existing settings window; the tray Quit action exits the application. The optional preview is created only on request and destroyed on disable, without an IPC capability or JavaScript. All preview modes use independent windows. Desktop mode shares the bottommost renderer with Background and adds best-effort desktop-return recovery. Requested/effective modes and native diagnostics are exposed to settings. The widget engine reuses the adaptive Z-order controller; a dedicated bounded worker checks its running instances. The settings-only get_widgets/save_widgets commands load, validate and persist the versioned layout, then reconcile widget windows. Widgets themselves have no Tauri capability.
 
 Feature modules should define initialization, start, stop, health, and cleanup semantics. Errors are typed and scoped; one module failing should not take down unrelated features. Disabling a module releases native handles, windows, hooks and timers.
 
@@ -44,7 +44,7 @@ Feature modules should define initialization, start, stop, health, and cleanup s
 
 Use versioned DTOs and validated IPC requests. Emit snapshots on subscription then bounded incremental updates; coalesce noisy native events. No frontend polling of system state unless an API has no event mechanism and the interval is justified. Keep sensitive data out of generic event broadcasts.
 
-The initial presentation-only theme/language settings are stored in WebView localStorage. Future native module preferences and recovery state must use an app-specific per-user data/config directory resolved through the platform. Use atomic writes, schema migration and backups; keep recovery metadata separate from ordinary preferences. JSON initially; SQLite only for a demonstrated need. Do not store secrets in plaintext configuration.
+The initial presentation-only theme/language settings are stored in WebView localStorage. Widget layout is stored in widgets.json in the Tauri app data directory. Other native module preferences and recovery state must also use an app-specific per-user data/config directory resolved through the platform. Use atomic writes, schema migration and backups; keep recovery metadata separate from ordinary preferences. JSON initially; SQLite only for a demonstrated need. Do not store secrets in plaintext configuration.
 
 ## Platform and compatibility
 

@@ -60,3 +60,57 @@ export function getDesktopDiagnostics(): Promise<DesktopDiagnostics> {
 export function setPreviewSurface(enabled: boolean, mode: PreviewMode): Promise<PreviewStatus> {
   return invoke<PreviewStatus>("set_preview_surface", { enabled, mode });
 }
+
+export const widgetColors = ["violet", "blue", "green", "neutral"] as const;
+export type WidgetColor = (typeof widgetColors)[number];
+
+export interface WidgetConfig {
+  id: number;
+  kind: "clock";
+  enabled: boolean;
+  monitor: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  mode: PreviewMode;
+  opacity: number;
+  color: WidgetColor;
+  locale: "en" | "fr";
+  hour24: boolean;
+  seconds: boolean;
+  date: boolean;
+}
+
+export interface WidgetLayout {
+  schemaVersion: number;
+  widgets: WidgetConfig[];
+}
+
+export interface WidgetPlacement {
+  monitor: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface WidgetRuntime {
+  id: number;
+  placement: WidgetPlacement | null;
+  error: string | null;
+}
+
+export interface WidgetSnapshot {
+  layout: WidgetLayout;
+  monitors: MonitorInfo[];
+  runtime: WidgetRuntime[];
+}
+
+export function getWidgets(): Promise<WidgetSnapshot> {
+  return invoke<WidgetSnapshot>("get_widgets");
+}
+
+export function saveWidgets(layout: WidgetLayout): Promise<WidgetSnapshot> {
+  return invoke<WidgetSnapshot>("save_widgets", { layout });
+}

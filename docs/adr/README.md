@@ -8,3 +8,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0004 — Licensing and distribution](0004-licensing.md)
 - [0005 — Experimental desktop hosting](0005-desktop-preview.md)
 - [0006 — Independent desktop overlay](0006-independent-desktop-overlay.md)
+- [0007 — Local widget engine](0007-widget-engine.md)

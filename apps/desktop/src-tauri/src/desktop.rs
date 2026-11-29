@@ -94,7 +94,7 @@ fn preview_position(monitor: &MonitorInfo) -> PhysicalPosition<i32> {
     )
 }
 
-fn raw_handle(window: &WebviewWindow) -> Option<isize> {
+pub(crate) fn raw_handle(window: &WebviewWindow) -> Option<isize> {
     window.hwnd().ok().map(|handle| handle.0 as isize)
 }
 
@@ -167,7 +167,7 @@ fn build_preview(app: &AppHandle, mode: PreviewMode) -> Result<WebviewWindow, St
 }
 
 // Native presentation runs on the preview HWND's owning GUI thread.
-fn present_on_gui(
+pub(crate) fn present_on_gui(
     app: &AppHandle,
     window: &WebviewWindow,
     mode: PreviewMode,
@@ -230,7 +230,7 @@ fn activate(app: &AppHandle, state: &mut PreviewState, mode: PreviewMode) -> Res
     Ok(())
 }
 
-fn should_restore(native: NativePreviewState, desktop_foreground: Option<bool>) -> bool {
+pub(crate) fn should_restore(native: NativePreviewState, desktop_foreground: Option<bool>) -> bool {
     native.minimized
         || !native.shown
         || desktop_foreground.is_some_and(|foreground| native.topmost != foreground)
@@ -358,7 +358,8 @@ pub fn request_shutdown(app: AppHandle) {
             }
             state.status = PreviewStatus::default();
         }
-        eprintln!("Aether shutdown: preview stopped");
+        crate::widgets::shutdown(&app);
+        eprintln!("Aether shutdown: previews and widgets stopped");
         // Explicitly remove the one registered tray icon, then destroy settings.
         // Queue exit after destruction requests instead of exiting from the menu.
         if let Err(error) = app.run_on_main_thread({
