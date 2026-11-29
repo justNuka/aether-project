@@ -20,19 +20,18 @@ use tauri::{
 
 use crate::{
     desktop::{self, PreviewMode},
-    widget_model::{MAX_FILE_BYTES, Placement, WidgetConfig, WidgetKind, WidgetLayout, place},
+    widget_model::{MAX_FILE_BYTES, Placement, SurfaceMember, SurfacePlan, WidgetKind, WidgetLayout, place,
+        plan_surfaces},
 };
 
 static NEXT_LABEL: AtomicU64 = AtomicU64::new(1);
 
 struct RunningWidget {
-    config: WidgetConfig,
-    placement: Placement,
+    plan: SurfacePlan,
     window: WebviewWindow,
     recovery: RecoveryBudget,
     last_foreground: Option<bool>,
-    last_metric: Option<Instant>,
-    editing: bool,
+    last_metrics: BTreeMap<u32, Instant>,
 }
 
 const PROMOTION_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -94,6 +93,7 @@ pub struct WidgetRuntime {
     placement: Option<Placement>,
     error: Option<String>,
     warning: Option<&'static str>,
+    surface_label: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -101,6 +101,8 @@ pub struct WidgetRuntime {
 pub struct WidgetSnapshot {
     layout: WidgetLayout,
     editing: bool,
+    individual_renderer: bool,
+    surface_count: usize,
     monitors: Vec<MonitorInfo>,
     runtime: Vec<WidgetRuntime>,
 }
@@ -150,29 +152,47 @@ fn write_layout(path: &Path, layout: &WidgetLayout) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
-fn build_widget(
-    app: &AppHandle,
-    config: &WidgetConfig,
-    placement: &Placement,
-    editing: bool,
-) -> Result<WebviewWindow, String> {
+fn individual_renderer() -> bool {
+    std::env::var("AETHER_WIDGET_RENDERER").is_ok_and(|value| value == "individual")
+}
+
+fn build_widget(app: &AppHandle, plan: &SurfacePlan) -> Result<WebviewWindow, String> {
+    let editing = plan.editing;
+    let placement = &plan.bounds;
     let prefix = if editing { "widget-edit" } else { "widget" };
     let label = format!("{prefix}-{}", NEXT_LABEL.fetch_add(1, Ordering::Relaxed));
-    // Serialize trusted, validated built-in configuration only. No arbitrary
-    // executable code or external URL is accepted from settings.
+    // Only local, validated render options and bounded relative geometry.
+    let members: Vec<_> = plan
+        .members
+        .iter()
+        .map(|member| {
+            let config = &member.config;
+            let member_bounds = &member.placement;
+            serde_json::json!({
+                "id": config.id,
+                "kind": config.kind,
+                "locale": config.locale,
+                "opacity": config.opacity,
+                "color": config.color,
+                "hour24": config.hour24,
+                "seconds": config.seconds,
+                "date": config.date,
+                "metricStyle": config.metric_style,
+                "x": i64::from(member_bounds.x) - i64::from(placement.x),
+                "y": i64::from(member_bounds.y) - i64::from(placement.y),
+                "width": member_bounds.width,
+                "height": member_bounds.height,
+            })
+        })
+        .collect();
     let json = serde_json::json!({
-        "kind": config.kind,
-        "locale": config.locale,
-        "opacity": config.opacity,
-        "color": config.color,
-        "hour24": config.hour24,
-        "seconds": config.seconds,
-        "date": config.date,
-        "metricStyle": config.metric_style,
+        "width": placement.width,
+        "height": placement.height,
         "editing": editing,
+        "members": members,
     });
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("widget.html".into()))
-        .initialization_script(format!("window.__AETHER_WIDGET__ = {json};"))
+        .initialization_script(format!("window.__AETHER_SURFACE__ = {json};"))
         .title("Aether Widget")
         .decorations(false)
         .resizable(editing)
@@ -182,15 +202,15 @@ fn build_widget(
         .focused(false)
         .focusable(editing)
         .visible(false);
-    let builder = match (editing, config.mode) {
+    let builder = match (editing, plan.mode) {
         (true, _) | (false, PreviewMode::AlwaysOnTop) => builder.always_on_top(true),
         (false, PreviewMode::Bottom) => builder.always_on_bottom(true),
         _ => builder,
     };
     let window = builder.build().map_err(|error| error.to_string())?;
     let result = window
-        .set_size(PhysicalSize::new(placement.width, placement.height))
-        .and_then(|()| window.set_position(PhysicalPosition::new(placement.x, placement.y)))
+        .set_position(PhysicalPosition::new(placement.x, placement.y))
+        .and_then(|()| window.set_size(PhysicalSize::new(placement.width, placement.height)))
         .and_then(|()| window.set_ignore_cursor_events(!editing))
         .and_then(|()| window.show())
         .map_err(|error| error.to_string())
@@ -201,11 +221,13 @@ fn build_widget(
                 if editing {
                     PreviewMode::AlwaysOnTop
                 } else {
-                    config.mode
+                    plan.mode
                 },
             )
         });
     if let Err(error) = result {
+        let _ = window.set_ignore_cursor_events(true);
+        let _ = window.hide();
         let _ = window.destroy();
         return Err(error);
     }
@@ -222,69 +244,83 @@ fn destroy_widget(widget: &RunningWidget) -> Result<(), String> {
     Ok(())
 }
 
+fn mark_surface_error(
+    errors: &mut BTreeMap<u32, String>,
+    plan: &SurfacePlan,
+    error: &str,
+) {
+    for member in &plan.members {
+        errors.insert(member.config.id, error.to_owned());
+    }
+}
+
 fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo]) {
     let previous_errors = std::mem::take(&mut state.errors);
-    let desired: BTreeMap<_, _> = state
+    let members = state
         .layout
         .widgets
         .iter()
         .filter(|config| config.enabled)
-        .map(|config| (config.id, config.clone()))
+        .filter_map(|config| match place(config, monitors) {
+            Some(placement) => Some(SurfaceMember {
+                config: config.clone(),
+                placement,
+            }),
+            None => {
+                state.errors.insert(config.id, "no monitor available".into());
+                None
+            }
+        })
         .collect();
-
-    let editing = state.editing;
+    let plans = plan_surfaces(members, state.editing, individual_renderer());
+    let mut desired: BTreeMap<_, _> = plans.into_iter().map(|plan| (plan.key(), plan)).collect();
     let errors = &mut state.errors;
     state.running.retain(|id, running| {
-        let unchanged = desired.get(id).is_some_and(|config| {
-            !previous_errors.contains_key(id)
-                && editing == running.editing
-                && config == &running.config
-                && place(config, monitors).as_ref() == Some(&running.placement)
+        let unchanged = desired.get(id).is_some_and(|plan| {
+            plan == &running.plan
+                && !plan.members.iter().any(|member| previous_errors.contains_key(&member.config.id))
                 && desktop::raw_handle(&running.window).is_some_and(desktop_layer::is_owned_window)
         });
         if unchanged {
             running.recovery = RecoveryBudget::default();
+            desired.remove(id);
             return true;
         }
         if let Err(error) = destroy_widget(running) {
-            errors.insert(*id, error);
+            mark_surface_error(errors, &running.plan, &error);
             return true;
         }
         false
     });
-    for (id, config) in desired {
-        if state.running.contains_key(&id) {
+
+    for plan in desired.into_values() {
+        // Never create duplicate surfaces if destruction of an old one failed.
+        if state.running.values().any(|running| {
+            plan.members.iter().any(|member| running.plan.contains(member.config.id))
+        }) {
+            mark_surface_error(errors, &plan, "previous widget surface cleanup failed");
             continue;
         }
-        let Some(placement) = place(&config, monitors) else {
-            state.errors.insert(id, "no monitor available".into());
-            continue;
-        };
-        match build_widget(app, &config, &placement, editing) {
+        match build_widget(app, &plan) {
             Ok(window) => {
                 state.running.insert(
-                    id,
+                    plan.key(),
                     RunningWidget {
-                        config,
-                        placement,
+                        plan,
                         window,
                         recovery: RecoveryBudget::default(),
                         last_foreground: None,
-                        last_metric: None,
-                        editing,
+                        last_metrics: BTreeMap::new(),
                     },
                 );
             }
-            Err(error) => {
-                state.errors.insert(id, error);
-            }
+            Err(error) => mark_surface_error(errors, &plan, &error),
         }
     }
+    eprintln!("widget surfaces reconciled: {} windows", state.running.len());
 }
 
 fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
-    // Include failed removals even if the saved layout no longer contains
-    // that ID, so the settings UI never silently hides a cleanup failure.
     let ids: std::collections::BTreeSet<_> = state
         .layout
         .widgets
@@ -294,20 +330,27 @@ fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
         .collect();
     let runtime = ids
         .into_iter()
-        .map(|id| WidgetRuntime {
-            id,
-            placement: state.running.get(&id).map(|item| item.placement.clone()),
-            error: state.errors.get(&id).cloned(),
-            warning: state.running.get(&id).and_then(|item| {
-                item.recovery
-                    .promotion_retry_at
-                    .map(|_| "promotionDeferred")
-            }),
+        .map(|id| {
+            let surface = state.running.values().find(|item| item.plan.contains(id));
+            WidgetRuntime {
+                id,
+                placement: surface.and_then(|item| {
+                    item.plan.members.iter().find(|member| member.config.id == id)
+                        .map(|member| member.placement.clone())
+                }),
+                error: state.errors.get(&id).cloned(),
+                warning: surface.and_then(|item| {
+                    item.recovery.promotion_retry_at.map(|_| "promotionDeferred")
+                }),
+                surface_label: surface.map(|item| item.window.label().to_owned()),
+            }
         })
         .collect();
     WidgetSnapshot {
         layout: state.layout.clone(),
         editing: state.editing,
+        individual_renderer: individual_renderer(),
+        surface_count: state.running.len(),
         monitors,
         runtime,
     }
@@ -341,7 +384,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             let errors = &state.errors;
             let now = Instant::now();
             let wants_metrics = state.running.iter().any(|(id, running)| {
-                running.config.kind != WidgetKind::Clock && !errors.contains_key(id)
+                !errors.contains_key(id)
+                    && running.plan.members.iter().any(|member| member.config.kind != WidgetKind::Clock)
             });
             let sample = if wants_metrics
                 && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
@@ -362,27 +406,40 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                     continue;
                 };
                 let desktop_foreground =
-                    (running.config.mode == PreviewMode::Desktop).then_some(foreground);
+                    (running.plan.mode == PreviewMode::Desktop).then_some(foreground);
                 if running.last_foreground != desktop_foreground {
                     running.last_foreground = desktop_foreground;
                     running.recovery = RecoveryBudget::default();
                 }
-                if let Some(sample) = sample
-                    && running.config.kind != WidgetKind::Clock
-                    && running.last_metric.is_none_or(|last| {
-                        now.duration_since(last)
-                            >= Duration::from_secs(u64::from(running.config.refresh_seconds))
-                    })
-                {
-                    running.last_metric = Some(now);
-                    if let Ok(json) = serde_json::to_string(&sample) {
-                        // Numeric-only payload into the local bundled renderer.
-                        let _ = running
+                if let Some(sample) = sample {
+                    let due: Vec<_> = running
+                        .plan
+                        .members
+                        .iter()
+                        .filter(|member| {
+                            let config = &member.config;
+                            config.kind != WidgetKind::Clock
+                                && running.last_metrics.get(&config.id).is_none_or(|last| {
+                                    now.duration_since(*last)
+                                        >= Duration::from_secs(u64::from(config.refresh_seconds))
+                                })
+                        })
+                        .map(|member| member.config.id)
+                        .collect();
+                    if !due.is_empty() {
+                        let json = serde_json::json!({ "ids": &due, "sample": sample });
+                        if running
                             .window
-                            .eval(format!("window.__AETHER_METRICS__?.({json});"));
+                            .eval(format!("window.__AETHER_METRICS__?.({json});"))
+                            .is_ok()
+                        {
+                            for id in due {
+                                running.last_metrics.insert(id, now);
+                            }
+                        }
                     }
                 }
-                if running.editing || !desktop::should_restore(native, desktop_foreground) {
+                if running.plan.editing || !desktop::should_restore(native, desktop_foreground) {
                     if running.recovery.promotion_retry_at.is_some() {
                         eprintln!("widget {id}: desktop promotion recovered");
                     }
@@ -410,7 +467,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                     RecoveryAction::Present => {}
                 }
                 if let Err(error) =
-                    desktop::present_on_gui(&app, &running.window, running.config.mode)
+                    desktop::present_on_gui(&app, &running.window, running.plan.mode)
                 {
                     if promotion {
                         eprintln!("widget {id}: desktop promotion failed: {error}");
@@ -420,16 +477,15 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                 }
             }
             for (id, error) in failed {
-                if let Some(running) = state.running.get(&id)
-                    && let Err(cleanup) = destroy_widget(running)
-                {
-                    eprintln!("widget cleanup failed: {cleanup}");
-                    // Retain the handle for explicit retry/shutdown.
-                    state.errors.insert(id, cleanup);
-                    continue;
+                if let Some(running) = state.running.get(&id) {
+                    if let Err(cleanup) = destroy_widget(running) {
+                        eprintln!("widget cleanup failed: {cleanup}");
+                        mark_surface_error(&mut state.errors, &running.plan, &cleanup);
+                        continue;
+                    }
+                    mark_surface_error(&mut state.errors, &running.plan, &error);
+                    state.running.remove(&id);
                 }
-                state.running.remove(&id);
-                state.errors.insert(id, error);
             }
             if state.running.is_empty()
                 || state.running.keys().all(|id| state.errors.contains_key(id))
@@ -528,7 +584,7 @@ pub fn drag_widget(
         || !state
             .running
             .values()
-            .any(|running| running.editing && running.window.label() == window.label())
+            .any(|running| running.plan.editing && running.window.label() == window.label())
     {
         return Err("no active widget edit window".into());
     }
@@ -551,7 +607,7 @@ fn edited_layout(
         let Some(running) = state.running.get(&config.id) else {
             continue;
         };
-        if !running.editing || state.errors.contains_key(&config.id) {
+        if !running.plan.editing || state.errors.contains_key(&config.id) {
             continue;
         }
         let position = running
@@ -562,10 +618,10 @@ fn edited_layout(
             .window
             .inner_size()
             .map_err(|error| error.to_string())?;
-        if position.x == running.placement.x
-            && position.y == running.placement.y
-            && size.width == running.placement.width
-            && size.height == running.placement.height
+        if position.x == running.plan.bounds.x
+            && position.y == running.plan.bounds.y
+            && size.width == running.plan.bounds.width
+            && size.height == running.plan.bounds.height
         {
             continue;
         }
@@ -643,7 +699,7 @@ pub async fn edit_widgets(
         }
         state.editing = true;
         reconcile(&app, &mut state, &monitors);
-        if !state.running.values().any(|running| running.editing) {
+        if !state.running.values().any(|running| running.plan.editing) {
             finish_edit(&app, &mut state, &monitors, false, false)?;
             return Err("no editable widget could be created".into());
         }

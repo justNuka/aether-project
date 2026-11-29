@@ -107,11 +107,14 @@ export interface WidgetRuntime {
   placement: WidgetPlacement | null;
   error: string | null;
   warning: "promotionDeferred" | null;
+  surfaceLabel: string | null;
 }
 
 export interface WidgetSnapshot {
   layout: WidgetLayout;
   editing: boolean;
+  individualRenderer: boolean;
+  surfaceCount: number;
   monitors: MonitorInfo[];
   runtime: WidgetRuntime[];
 }

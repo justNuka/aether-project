@@ -11,3 +11,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0007 — Local widget engine](0007-widget-engine.md)
 - [0008 — Shared metrics and desktop editing](0008-system-widgets-and-editing.md)
 - [0009 — Release and recreate settings](0009-settings-webview-lifecycle.md)
+- [0010 — Bounded grouped widget surfaces](0010-grouped-widget-surfaces.md)
