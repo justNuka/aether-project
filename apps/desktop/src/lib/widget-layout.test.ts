@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MonitorInfo, WidgetConfig } from "./native";
-import { createClock, createWidget, fitWidget, nextWidgetId, overviewBounds, resolveWidgetMonitor, maxWidgets, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName } from "./widget-layout";
+import { createClock, createWidget, fitWidget, nextWidgetId, overviewBounds, resolveWidgetMonitor, maxWidgets, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, storageSizePreset } from "./widget-layout";
 
 const monitor: MonitorInfo = {
   device: "display", primary: true,
@@ -124,5 +124,23 @@ describe("edge layout presets", () => {
     expect(applyLayoutPreset(group, [small], small.device, "left")).toEqual({ ok: false, reason: "space" });
     expect(applyLayoutPreset([{ ...group[0], monitor: "missing" }], [monitor], null, "left")).toEqual({ ok: false, reason: "missingMonitor" });
     expect(applyLayoutPreset([], [monitor], null, "left")).toEqual({ ok: false, reason: "noWidgets" });
+  });
+});
+
+
+describe("storage presentation presets", () => {
+  it("defaults new storage widgets to combined compact and keeps other fields when expanding", () => {
+    const widget = createWidget(1, monitor, "fr", "storage");
+    expect(widget.storageView).toBe("combined");
+    expect(widget.storageDensity).toBe("compact");
+    expect([widget.width, widget.height]).toEqual([300, 128]);
+    const expanded = storageSizePreset({ ...widget, name: "SSD", storageVolume: "D:" }, monitor, "expanded");
+    expect([expanded.width, expanded.height]).toEqual([400, 220]);
+    expect(expanded.storageDensity).toBe("expanded");
+    expect(expanded.storageVolume).toBe("D:");
+    expect(expanded.storageView).toBe("combined");
+    expect(expanded.name).toBe("SSD");
+    expect(expanded.x + expanded.width).toBeLessThanOrEqual(monitor.workArea.width);
+    expect(expanded.y + expanded.height).toBeLessThanOrEqual(monitor.workArea.height);
   });
 });

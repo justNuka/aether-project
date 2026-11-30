@@ -70,11 +70,26 @@ pub enum StorageView {
     #[default]
     Capacity,
     Activity,
+    Combined,
 }
 
 impl StorageView {
     fn is_default(&self) -> bool {
         *self == Self::Capacity
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StorageDensity {
+    Compact,
+    #[default]
+    Expanded,
+}
+
+impl StorageDensity {
+    fn is_default(&self) -> bool {
+        *self == Self::Expanded
     }
 }
 
@@ -114,6 +129,8 @@ pub struct WidgetConfig {
     pub storage_volume: Option<String>,
     #[serde(default, skip_serializing_if = "StorageView::is_default")]
     pub storage_view: StorageView,
+    #[serde(default, skip_serializing_if = "StorageDensity::is_default")]
+    pub storage_density: StorageDensity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,6 +378,7 @@ mod tests {
             network_interface: String::new(),
             storage_volume: None,
             storage_view: StorageView::Capacity,
+            storage_density: StorageDensity::Expanded,
         }
     }
 
@@ -606,6 +624,18 @@ mod tests {
     }
 
     #[test]
+    fn legacy_storage_keeps_capacity_and_expanded_density() {
+        let mut old = clock();
+        old.kind = WidgetKind::Storage;
+        let json = serde_json::to_value(&old).unwrap();
+        assert!(json.get("storageDensity").is_none());
+        assert!(json.get("storageView").is_none());
+        let restored: WidgetConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.storage_density, StorageDensity::Expanded);
+        assert_eq!(restored.storage_view, StorageView::Capacity);
+    }
+
+    #[test]
     fn io_widget_selection_is_validated_and_round_trips() {
         let mut network = clock();
         network.kind = WidgetKind::Network;
@@ -614,7 +644,8 @@ mod tests {
         storage.id = 2;
         storage.kind = WidgetKind::Storage;
         storage.storage_volume = Some("D:".into());
-        storage.storage_view = StorageView::Activity;
+        storage.storage_view = StorageView::Combined;
+        storage.storage_density = StorageDensity::Compact;
         let mut layout = WidgetLayout {
             widgets: vec![network, storage],
             ..WidgetLayout::default()

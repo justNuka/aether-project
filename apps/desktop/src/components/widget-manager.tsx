@@ -6,7 +6,7 @@ import {
   getWidgets, saveWidgets, editWidgets, getIoSources, type IoSources, widgetColors, widgetKinds, metricStyles, temperatureSources,
   type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetKind, type WidgetLayout, type WidgetSnapshot,
 } from "@/lib/native";
-import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, type LayoutPreset } from "@/lib/widget-layout";
+import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, storageSizePreset, type LayoutPreset } from "@/lib/widget-layout";
 
 interface Props {
   locale: "en" | "fr";
@@ -476,11 +476,12 @@ export function WidgetManager({ locale, t, connected }: Props) {
                           {widget.kind === "network" ? (
                             <label className="block space-y-1 text-xs">{t.networkInterface}
                               <select className={inputClass} value={widget.networkInterface ?? ""} onChange={(event) => change({ ...widget, networkInterface: event.target.value })}>
-                                <option value="">{t.networkAuto}</option>
+                                <option value="">{t.networkAuto}{ioSources?.automaticInterface ? ` · ${ioSources.interfaces?.find((item) => item.id === ioSources.automaticInterface)?.label || t.ioSelectedInterface}` : ""}</option>
                                 {widget.networkInterface && !ioSources?.interfaces?.some((item) => item.id === widget.networkInterface) && <option value={widget.networkInterface}>{t.savedIoSource}</option>}
                                 {ioSources?.interfaces?.map((item) => <option key={item.id} value={item.id}>{item.label || item.id}{item.connected ? "" : ` · ${t.ioDisconnected}`}</option>)}
                               </select>
                               <span className="block text-muted-foreground">{t.networkHelp}</span>
+                              {ioSources && !ioSources.automaticInterface && !widget.networkInterface && <span className="block text-muted-foreground">{t.networkAutoUnavailable}</span>}
                               {ioSources && ioSources.interfaces === null && <span>{t.ioSourcesError}</span>}
                             </label>
                           ) : (
@@ -494,11 +495,20 @@ export function WidgetManager({ locale, t, connected }: Props) {
                                 {ioSources && ioSources.volumes === null && <span>{t.ioSourcesError}</span>}
                               </label>
                               <label className="block space-y-1 text-xs">{t.storageView}
-                                <select className={inputClass} value={widget.storageView ?? "capacity"} onChange={(event) => change({ ...widget, storageView: event.target.value as "capacity" | "activity" })}>
+                                <select className={inputClass} value={widget.storageView ?? "capacity"} onChange={(event) => change({ ...widget, storageView: event.target.value as NonNullable<WidgetConfig["storageView"]> })}>
                                   <option value="capacity">{t.storageCapacity}</option>
                                   <option value="activity">{t.storageActivity}</option>
+                                  <option value="combined">{t.storageCombined}</option>
                                 </select>
                               </label>
+                              <div className="space-y-1 text-xs">
+                                <p>{t.storageDensity}</p>
+                                <div className="flex flex-wrap gap-2">
+                                  <Button variant={widget.storageDensity === "compact" ? "default" : "outline"} aria-pressed={widget.storageDensity === "compact"} disabled={!monitor} onClick={() => monitor && change(storageSizePreset(widget, monitor, "compact"))}>{t.storageCompact}</Button>
+                                  <Button variant={(widget.storageDensity ?? "expanded") === "expanded" ? "default" : "outline"} aria-pressed={(widget.storageDensity ?? "expanded") === "expanded"} disabled={!monitor} onClick={() => monitor && change(storageSizePreset(widget, monitor, "expanded"))}>{t.storageExpanded}</Button>
+                                </div>
+                                <p className="text-muted-foreground">{t.storageDensityHelp}</p>
+                              </div>
                             </>
                           )}
                         </div>
@@ -511,11 +521,13 @@ export function WidgetManager({ locale, t, connected }: Props) {
                           <span className="block text-muted-foreground">{t.temperatureSourceHelp}</span>
                         </label>
                       )}
+                      {!(widget.kind === "storage" && widget.storageView === "combined" && widget.storageDensity === "compact") && (
                       <label className="block space-y-1 text-xs">{t.metricStyle}
                         <select className={inputClass} value={widget.metricStyle} onChange={(e) => change({ ...widget, metricStyle: e.target.value as WidgetConfig["metricStyle"] })}>
                           {metricStyles.map((style) => <option key={style} value={style}>{t[style]}</option>)}
                         </select>
                       </label>
+                      )}
                       <label className="block space-y-1 text-xs">{t.metricRefresh}
                         <select className={inputClass} value={widget.refreshSeconds} onChange={(e) => change({ ...widget, refreshSeconds: Number(e.target.value) as WidgetConfig["refreshSeconds"] })}>
                           {[1, 2, 5].map((seconds) => <option key={seconds} value={seconds}>{seconds} s</option>)}

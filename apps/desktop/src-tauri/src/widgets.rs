@@ -254,6 +254,7 @@ fn build_widget(app: &AppHandle, plan: &SurfacePlan) -> Result<WebviewWindow, St
                 "metricStyle": config.metric_style,
                 "temperatureSource": config.temperature_source,
                 "storageView": config.storage_view,
+                "storageDensity": config.storage_density,
                 "storageVolume": config.storage_volume.as_deref().unwrap_or("C:"),
                 "x": i64::from(member_bounds.x) - i64::from(placement.x),
                 "y": i64::from(member_bounds.y) - i64::from(placement.y),
