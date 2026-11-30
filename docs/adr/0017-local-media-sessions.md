@@ -1,6 +1,6 @@
 # ADR 0017 — Local media sessions and scoped interaction
 
-Status: Proposed; build and Windows acceptance pending.
+Status: Accepted for the reported PR #23 functional test configuration, with timeline and command responsiveness follow-up pending. Previous/next was not tested. See ADR 0018.
 
 ## Native provider
 
@@ -31,3 +31,7 @@ References:
 - https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession
 - https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionplaybackcontrols
 - https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessiontimelineproperties
+
+## Acceptance — 2026-11-30
+
+Maintainer reports 17 of 18 checks passed: automatic and explicit session selection, metadata, artwork, timeline, play/pause, seek, switching applications, both sizes, passive click-through, interactive controls, focus/Win+D, edit/resize, persistence, application closure and disable. Previous/next marked N/A; do not infer acceptance. Two usability issues remain: displayed timeline advances in two-second steps, and seek/track-change interaction feels slow (no measured latency supplied). See ADR 0018. Verified ten-widget passive-media laptop benchmark documented in docs/performance.md.

@@ -643,11 +643,9 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             let media_snapshot = state.media.as_ref().and_then(MediaReader::latest);
             let wants_metrics = state.running.iter().any(|(id, running)| {
                 !errors.contains_key(id)
-                    && running
-                        .plan
-                        .members
-                        .iter()
-                        .any(|member| !matches!(member.config.kind, WidgetKind::Clock | WidgetKind::Media))
+                    && running.plan.members.iter().any(|member| {
+                        !matches!(member.config.kind, WidgetKind::Clock | WidgetKind::Media)
+                    })
             });
             let hardware_members = state
                 .running
