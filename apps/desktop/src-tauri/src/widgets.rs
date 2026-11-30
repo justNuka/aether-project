@@ -1,6 +1,6 @@
 //! Local widget lifecycle, persistence and bounded native presentation.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -12,7 +12,9 @@ use std::{
 };
 
 use aether_windows::{
-    MonitorInfo, desktop_layer, focus::FocusWake, hardware::HardwareReader, metrics::SystemSampler,
+    MonitorInfo, desktop_layer, focus::FocusWake, hardware::HardwareReader,
+    io_metrics::{IoReader, IoSources},
+    metrics::SystemSampler,
 };
 use serde::Serialize;
 use tauri::{
@@ -251,6 +253,8 @@ fn build_widget(app: &AppHandle, plan: &SurfacePlan) -> Result<WebviewWindow, St
                 "date": config.date,
                 "metricStyle": config.metric_style,
                 "temperatureSource": config.temperature_source,
+                "storageView": config.storage_view,
+                "storageVolume": config.storage_volume.as_deref().unwrap_or("C:"),
                 "x": i64::from(member_bounds.x) - i64::from(placement.x),
                 "y": i64::from(member_bounds.y) - i64::from(placement.y),
                 "width": member_bounds.width,
@@ -463,6 +467,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
     std::thread::spawn(move || {
         let mut hardware: Option<HardwareReader> = None;
         let mut hardware_demand = None;
+        let mut io: Option<IoReader> = None;
+        let mut io_demand = None;
         let focus = FocusWake::new(has_desktop);
         if has_desktop {
             eprintln!("widget foreground events active: {}", focus.active());
@@ -535,6 +541,41 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                 hardware =
                     HardwareReader::start(gpu, zones, Duration::from_secs(u64::from(seconds)));
             }
+            let mut network = false;
+            let mut volumes = BTreeSet::new();
+            let mut io_seconds = 5u8;
+            for config in state
+                .running
+                .iter()
+                .filter(|(id, _)| !errors.contains_key(*id))
+                .flat_map(|(_, running)| &running.plan.members)
+                .map(|member| &member.config)
+            {
+                match config.kind {
+                    WidgetKind::Network => network = true,
+                    WidgetKind::Storage => {
+                        volumes.insert(
+                            config.storage_volume.as_deref().unwrap_or("C:").to_owned(),
+                        );
+                    }
+                    _ => continue,
+                }
+                io_seconds = io_seconds.min(config.refresh_seconds);
+            }
+            let next_io = (network || !volumes.is_empty()).then_some((network, volumes, io_seconds));
+            if io_demand != next_io {
+                io = None;
+                io_demand = next_io;
+            }
+            if io.is_none()
+                && let Some((network, volumes, seconds)) = &io_demand
+            {
+                io = IoReader::start(
+                    *network,
+                    volumes.clone(),
+                    Duration::from_secs(u64::from(*seconds)),
+                );
+            }
             let sample = if wants_metrics
                 && last_sample.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
             {
@@ -545,6 +586,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             };
             let hardware_sample =
                 sample.and_then(|_| hardware.as_ref().map(HardwareReader::latest));
+            let io_sample = sample.and_then(|_| io.as_ref().and_then(IoReader::latest));
             for (id, running) in &mut state.running {
                 if errors.contains_key(id) {
                     continue;
@@ -577,8 +619,39 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         .map(|member| member.config.id)
                         .collect();
                     if !due.is_empty() {
+                        // Resolve private source IDs natively. Renderers receive
+                        // only the numeric data for their own due members.
+                        let mut io_values = BTreeMap::new();
+                        for member in &running.plan.members {
+                            let config = &member.config;
+                            if !due.contains(&config.id) {
+                                continue;
+                            }
+                            match config.kind {
+                                WidgetKind::Network => {
+                                    let reading = io_sample
+                                        .as_ref()
+                                        .and_then(|sample| sample.network(&config.network_interface));
+                                    io_values.insert(
+                                        config.id,
+                                        serde_json::json!({ "network": reading }),
+                                    );
+                                }
+                                WidgetKind::Storage => {
+                                    let reading = io_sample.as_ref().and_then(|sample| {
+                                        sample.volume(config.storage_volume.as_deref().unwrap_or("C:"))
+                                    });
+                                    io_values.insert(
+                                        config.id,
+                                        serde_json::json!({ "storage": reading }),
+                                    );
+                                }
+                                _ => {}
+                            }
+                        }
                         let json = serde_json::json!({
                             "ids": &due,
+                            "io": io_values,
                             "sample": {
                                 "cpu": sample.cpu,
                                 "memory": sample.memory,
@@ -687,6 +760,30 @@ pub fn restore_at_startup(app: AppHandle) {
             crate::benchmark::mark_restore_attempt();
         }
     });
+}
+
+// Settings-only, parameterless enumeration. Keep device queries out of
+// the GUI and widget-state locks. Do not allow concurrent discovery jobs.
+static DISCOVERING_IO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+pub async fn get_io_sources() -> Result<IoSources, String> {
+    if desktop::is_shutting_down() || DISCOVERING_IO.swap(true, Ordering::AcqRel) {
+        return Err("device discovery unavailable or busy".into());
+    }
+    struct ResetDiscovery;
+    impl Drop for ResetDiscovery {
+        fn drop(&mut self) {
+            DISCOVERING_IO.store(false, Ordering::Release);
+        }
+    }
+    let reset = ResetDiscovery;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _reset = reset;
+        aether_windows::io_metrics::sources()
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

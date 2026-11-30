@@ -26,7 +26,7 @@ export function createWidget(id: number, monitor: MonitorInfo, locale: "en" | "f
     id, kind, enabled: true, monitor: monitor.device,
     x: Math.max(0, monitor.workArea.width - 324), y: 24,
     width: 300, height: 150, mode: "desktop", opacity: 85,
-    color: kind === "ram" ? "blue" : kind === "gpu" ? "green" : kind === "temperature" ? "neutral" : "violet", locale, hour24: true, seconds: false, date: true,
+    color: kind === "ram" || kind === "network" ? "blue" : kind === "gpu" || kind === "storage" ? "green" : kind === "temperature" ? "neutral" : "violet", locale, hour24: true, seconds: false, date: true,
     refreshSeconds: 1, metricStyle: kind === "ram" ? "ring" : "graph",
   }, monitor);
 }

@@ -28,6 +28,8 @@ describe("widget layout", () => {
     expect(createWidget(2, monitor, "fr", "ram").metricStyle).toBe("ring");
     expect(createWidget(3, monitor, "fr", "gpu").color).toBe("green");
     expect(createWidget(4, monitor, "fr", "temperature").kind).toBe("temperature");
+    expect(createWidget(5, monitor, "fr", "network").kind).toBe("network");
+    expect(createWidget(6, monitor, "fr", "storage").kind).toBe("storage");
   });
   it("finds an unused bounded identifier", () => {
     expect(nextWidgetId([createClock(1, monitor, "fr"), createClock(3, monitor, "fr")])).toBe(2);

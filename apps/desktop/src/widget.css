@@ -50,3 +50,5 @@ body { font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
 .edit-error { position: absolute; left: 4px; bottom: 4px; color: white; font-size: 11px; background: #51203a; }
 
 .metric-detail[data-gpu="true"] { white-space: pre-line; font-size: clamp(8px, min(3.4cqw, 9cqh), 21px); overflow-wrap: anywhere; }
+
+.metric-line-secondary { stroke-dasharray: 3 2; opacity: .72; }
