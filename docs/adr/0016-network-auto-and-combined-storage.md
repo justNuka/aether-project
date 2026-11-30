@@ -1,6 +1,6 @@
 # ADR 0016 — Routing-aware network selection and combined storage
 
-Status: Proposed; CI and targeted Windows acceptance pending.
+Status: Accepted for the tested single-connection configuration; multi-interface route switching remains pending.
 
 The PR #21 fastest-link heuristic failed the maintainer's automatic selection test. Exact failure and adapter identity are not known; a fast virtual interface or a nonpreferred physical interface is a plausible explanation, not a confirmed root cause.
 
@@ -13,3 +13,7 @@ References:
 - https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getbestinterfaceex
 
 Acceptance: compare auto choice with explicit active interface and Windows route, test Wi-Fi/Ethernet/VPN, route switches, ambiguous/no route and reconnect. Verify settings refresh shows the selected alias, old history clears, manual selection unchanged. Test compact and expanded combined layout for at least one local volume, activity under normal copy, absent counters, all three expanded styles, prior modes, FR/EN, small work areas, save/restart, grouped click-through and direct editing. Unit tests cover routed choice vs faster interface, fallback ambiguity, configuration compatibility and size preset bounds. No new performance or hardware compatibility claims before testing.
+
+## Acceptance — 2026-11-30
+
+Maintainer reported nine confirmed checks passed: correct automatic interface, displayed automatic choice, combined storage, compact/expanded presentations, three expanded activity styles, preservation of existing widgets, persistence, and direct edit/resize. The connection-switch item was initially marked OK but explicitly not tested because only one connection was available; record it as N/A on that machine, not a pass. No additional benchmark requested. Actual switching between Ethernet/Wi-Fi/VPN, ambiguous/no-route fallback and broader compatibility remain to be tested.

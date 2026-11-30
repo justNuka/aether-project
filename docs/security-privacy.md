@@ -24,3 +24,7 @@ Begin with declarative local themes and widgets with a limited schema. Third-par
 ## Logging
 
 Local structured diagnostics, bounded retention and redaction. No clipboard contents, tokens, credentials, raw personal notification text or sensitive environment dumps. Diagnostic export must be user initiated and reviewable.
+
+## Media widgets
+
+Adding/enabling a media widget opts in to local GSMTC metadata and artwork reads. Interactive controls require a separate setting. Only selected sessions are sampled, and metadata/artwork are transient in memory, never logged, exported in benchmarks, or sent to external services. An explicitly selected source application ID may be stored in the local layout. The separate interactive surface has a narrowly scoped command, checks caller ownership, revision and capabilities, and cannot specify an arbitrary target. Artwork is limited to bounded PNG/JPEG byte streams and rendered as data, not remote URLs or HTML. See ADR 0017.

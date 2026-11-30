@@ -5,7 +5,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -16,6 +16,7 @@ use aether_windows::{
     focus::FocusWake,
     hardware::HardwareReader,
     io_metrics::{IoReader, IoSources},
+    media::{MediaAction, MediaReader, MediaSample, MediaSources, MediaTarget},
     metrics::SystemSampler,
 };
 use serde::Serialize;
@@ -40,6 +41,8 @@ struct RunningWidget {
     recovery: RecoveryBudget,
     last_foreground: Option<bool>,
     last_metrics: BTreeMap<u32, Instant>,
+    last_media: BTreeMap<u32, Option<Arc<MediaSample>>>,
+    last_media_art: BTreeMap<u32, Instant>,
 }
 
 const PROMOTION_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -89,6 +92,8 @@ struct WidgetState {
     running: BTreeMap<u32, RunningWidget>,
     errors: BTreeMap<u32, String>,
     generation: u64,
+    media: Option<MediaReader>,
+    media_targets: Vec<MediaTarget>,
 }
 
 #[derive(Default)]
@@ -235,7 +240,14 @@ fn individual_renderer() -> bool {
 fn build_widget(app: &AppHandle, plan: &SurfacePlan) -> Result<WebviewWindow, String> {
     let editing = plan.editing;
     let placement = &plan.bounds;
-    let prefix = if editing { "widget-edit" } else { "widget" };
+    let interactive = plan.interactive_media();
+    let prefix = if editing {
+        "widget-edit"
+    } else if interactive {
+        "widget-media"
+    } else {
+        "widget"
+    };
     let label = format!("{prefix}-{}", NEXT_LABEL.fetch_add(1, Ordering::Relaxed));
     // Only local, validated render options and bounded relative geometry.
     let members: Vec<_> = plan
@@ -257,6 +269,8 @@ fn build_widget(app: &AppHandle, plan: &SurfacePlan) -> Result<WebviewWindow, St
                 "temperatureSource": config.temperature_source,
                 "storageView": config.storage_view,
                 "storageDensity": config.storage_density,
+                "mediaDensity": config.media_density,
+                "mediaControls": interactive,
                 "storageVolume": config.storage_volume.as_deref().unwrap_or("C:"),
                 "x": i64::from(member_bounds.x) - i64::from(placement.x),
                 "y": i64::from(member_bounds.y) - i64::from(placement.y),
@@ -291,7 +305,7 @@ fn build_widget(app: &AppHandle, plan: &SurfacePlan) -> Result<WebviewWindow, St
     let result = window
         .set_position(PhysicalPosition::new(placement.x, placement.y))
         .and_then(|()| window.set_size(PhysicalSize::new(placement.width, placement.height)))
-        .and_then(|()| window.set_ignore_cursor_events(!editing))
+        .and_then(|()| window.set_ignore_cursor_events(!editing && !interactive))
         .and_then(|()| window.show())
         .map_err(|error| error.to_string())
         .and_then(|()| {
@@ -331,6 +345,9 @@ fn mark_surface_error(errors: &mut BTreeMap<u32, String>, plan: &SurfacePlan, er
 }
 
 fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo]) {
+    // Invalidate queued commands before changing renderer authorization.
+    state.media = None;
+    state.media_targets.clear();
     let previous_errors = std::mem::take(&mut state.errors);
     let mut members = Vec::new();
     for config in state.layout.widgets.iter().filter(|config| config.enabled) {
@@ -393,6 +410,8 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
                         recovery: RecoveryBudget::default(),
                         last_foreground: None,
                         last_metrics: BTreeMap::new(),
+                        last_media: BTreeMap::new(),
+                        last_media_art: BTreeMap::new(),
                     },
                 );
             }
@@ -507,13 +526,32 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             let state = &mut *state;
             let errors = &state.errors;
             let now = Instant::now();
+            let targets: Vec<_> = state
+                .running
+                .iter()
+                .filter(|(id, _)| !errors.contains_key(*id))
+                .flat_map(|(_, running)| &running.plan.members)
+                .filter(|member| member.config.kind == WidgetKind::Media)
+                .map(|member| MediaTarget {
+                    id: member.config.id,
+                    source: member.config.media_source.clone(),
+                })
+                .collect();
+            if targets != state.media_targets {
+                state.media = None;
+                state.media_targets = targets;
+            }
+            if state.media.is_none() && !state.media_targets.is_empty() {
+                state.media = MediaReader::start(state.media_targets.clone());
+            }
+            let media_snapshot = state.media.as_ref().and_then(MediaReader::latest);
             let wants_metrics = state.running.iter().any(|(id, running)| {
                 !errors.contains_key(id)
                     && running
                         .plan
                         .members
                         .iter()
-                        .any(|member| member.config.kind != WidgetKind::Clock)
+                        .any(|member| !matches!(member.config.kind, WidgetKind::Clock | WidgetKind::Media))
             });
             let hardware_members = state
                 .running
@@ -605,6 +643,64 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                     running.last_foreground = desktop_foreground;
                     running.recovery = RecoveryBudget::default();
                 }
+                let mut media_deliveries = BTreeMap::new();
+                let mut changed_media = Vec::new();
+                let mut sent_art = Vec::new();
+                for member in &running.plan.members {
+                    let config = &member.config;
+                    if config.kind != WidgetKind::Media {
+                        continue;
+                    }
+                    let current = media_snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.samples.get(&config.id))
+                        .cloned();
+                    let previous = running.last_media.get(&config.id);
+                    let unchanged = match (previous, &current) {
+                        (Some(Some(old)), Some(new)) => Arc::ptr_eq(old, new),
+                        (Some(None), None) => true,
+                        _ => false,
+                    };
+                    if unchanged {
+                        continue;
+                    }
+                    let payload = if let Some(current) = &current {
+                        let same_art = running.last_media_art.get(&config.id).is_some_and(|at| now.duration_since(*at) < Duration::from_secs(30)) && previous
+                            .and_then(Option::as_ref)
+                            .is_some_and(|old| {
+                                old.revision == current.revision
+                                    && old.artwork == current.artwork
+                            });
+                        let mut data = (**current).clone();
+                        if same_art {
+                            data.artwork = None;
+                        } else {
+                            sent_art.push(config.id);
+                        }
+                        let mut payload = serde_json::to_value(data).unwrap_or_default();
+                        if same_art && let Some(object) = payload.as_object_mut() {
+                            object.remove("artwork");
+                        }
+                        payload
+                    } else {
+                        serde_json::Value::Null
+                    };
+                    media_deliveries.insert(config.id, payload);
+                    changed_media.push((config.id, current));
+                }
+                if !media_deliveries.is_empty() {
+                    let json = serde_json::json!(media_deliveries);
+                    if running
+                        .window
+                        .eval(format!("window.__AETHER_MEDIA__?.({json});"))
+                        .is_ok()
+                    {
+                        running.last_media.extend(changed_media);
+                        for id in sent_art {
+                            running.last_media_art.insert(id, now);
+                        }
+                    }
+                }
                 if let Some(sample) = sample {
                     let due: Vec<_> = running
                         .plan
@@ -612,7 +708,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         .iter()
                         .filter(|member| {
                             let config = &member.config;
-                            config.kind != WidgetKind::Clock
+                            !matches!(config.kind, WidgetKind::Clock | WidgetKind::Media)
                                 && running.last_metrics.get(&config.id).is_none_or(|last| {
                                     now.duration_since(*last)
                                         >= Duration::from_secs(u64::from(config.refresh_seconds))
@@ -728,6 +824,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             if state.running.is_empty()
                 || state.running.keys().all(|id| state.errors.contains_key(id))
             {
+                state.media = None;
+                state.media_targets.clear();
                 break;
             }
         }
@@ -788,6 +886,82 @@ pub async fn get_io_sources() -> Result<IoSources, String> {
     })
     .await
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn get_media_sources(gate: State<'_, WidgetGate>) -> Result<MediaSources, String> {
+    let state = gate.0.try_lock().map_err(|_| "widget engine busy")?;
+    if desktop::is_shutting_down() {
+        return Err("application is shutting down".into());
+    }
+    Ok(state
+        .media
+        .as_ref()
+        .and_then(MediaReader::latest)
+        .map_or_else(MediaSources::default, |snapshot| snapshot.sources.clone()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaCommand {
+    Play,
+    Pause,
+    Previous,
+    Next,
+    Seek,
+}
+
+// Only a live, explicitly interactive, single-member media surface can
+// address its own saved widget. The frontend cannot supply an app/session ID.
+#[tauri::command]
+pub async fn control_media(
+    window: tauri::Window,
+    gate: State<'_, WidgetGate>,
+    revision: u32,
+    action: MediaCommand,
+    position_ms: Option<u64>,
+) -> Result<(), String> {
+    let action = match (action, position_ms) {
+        (MediaCommand::Play, None) => MediaAction::Play,
+        (MediaCommand::Pause, None) => MediaAction::Pause,
+        (MediaCommand::Previous, None) => MediaAction::Previous,
+        (MediaCommand::Next, None) => MediaAction::Next,
+        (MediaCommand::Seek, Some(ms)) => MediaAction::Seek(ms),
+        _ => return Err("invalidPosition".into()),
+    };
+    let response = {
+        let state = gate.0.try_lock().map_err(|_| "busy")?;
+        if desktop::is_shutting_down() || state.editing {
+            return Err("unavailable".into());
+        }
+        let running = state
+            .running
+            .values()
+            .find(|running| {
+                running.plan.interactive_media()
+                    && running.window.label() == window.label()
+                    && !state.errors.contains_key(&running.plan.key())
+                    && desktop::raw_handle(&running.window)
+                        .and_then(desktop_layer::inspect_preview)
+                        .is_some_and(|native| native.shown && !native.click_through)
+            })
+            .ok_or("unavailable")?;
+        state
+            .media
+            .as_ref()
+            .ok_or("unavailable")?
+            .request(running.plan.key(), revision, action)
+            .map_err(str::to_owned)?
+    };
+    // Never hold widget state while a WinRT action is pending.
+    tauri::async_runtime::spawn_blocking(move || {
+        response
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "unknownResult".to_owned())?
+            .map_err(str::to_owned)
+    })
+    .await
+    .map_err(|_| "unknownResult".to_owned())?
 }
 
 #[tauri::command]
@@ -988,6 +1162,8 @@ pub fn shutdown(app: &AppHandle) {
     let gate = app.state::<WidgetGate>();
     let mut state = gate.0.lock().unwrap_or_else(|error| error.into_inner());
     state.generation = state.generation.wrapping_add(1);
+    state.media = None;
+    state.media_targets.clear();
     for widget in state.running.values() {
         if let Err(error) = destroy_widget(widget) {
             eprintln!("widget shutdown failed: {error}");

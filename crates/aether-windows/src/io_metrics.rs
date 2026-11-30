@@ -186,7 +186,9 @@ fn route_indices() -> [Option<u32>; 2] {
         sin6_family: AF_INET6,
         sin6_addr: IN6_ADDR {
             u: IN6_ADDR_0 {
-                Byte: [0x26, 0x06, 0x47, 0, 0x47, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x11],
+                Byte: [
+                    0x26, 0x06, 0x47, 0, 0x47, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x11,
+                ],
             },
         },
         ..SOCKADDR_IN6::default()
@@ -562,20 +564,14 @@ mod tests {
             select_automatic(&rows, [Some(2), Some(1)]).unwrap().index,
             2
         );
-        assert_eq!(
-            select_automatic(&rows, [None, Some(3)]).unwrap().index,
-            3
-        );
+        assert_eq!(select_automatic(&rows, [None, Some(3)]).unwrap().index, 3);
         assert!(select_automatic(&rows, [None, None]).is_none());
         rows[1].choice.connected = false;
         assert_eq!(
             select_automatic(&rows, [Some(2), Some(3)]).unwrap().index,
             3
         );
-        assert_eq!(
-            select_automatic(&rows, [Some(2), None]).unwrap().index,
-            1
-        );
+        assert_eq!(select_automatic(&rows, [Some(2), None]).unwrap().index, 1);
     }
 
     #[test]

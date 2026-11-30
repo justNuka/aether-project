@@ -29,6 +29,7 @@ export function createWidget(id: number, monitor: MonitorInfo, locale: "en" | "f
     color: kind === "ram" || kind === "network" ? "blue" : kind === "gpu" || kind === "storage" ? "green" : kind === "temperature" ? "neutral" : "violet", locale, hour24: true, seconds: false, date: true,
     refreshSeconds: 1, metricStyle: kind === "ram" ? "ring" : "graph",
     ...(kind === "storage" ? { storageView: "combined" as const, storageDensity: "compact" as const, width: 300, height: 128 } : {}),
+    ...(kind === "media" ? { mediaDensity: "compact" as const, width: 360, height: 144 } : {}),
   }, monitor);
 }
 
@@ -165,4 +166,11 @@ export function storageSizePreset(widget: WidgetConfig, monitor: MonitorInfo, de
   if (widget.kind !== "storage") return widget;
   const [width, height] = density === "compact" ? [300, 128] : [400, 220];
   return fitWidget({ ...widget, storageDensity: density, width, height }, monitor);
+}
+
+
+export function mediaSizePreset(widget: WidgetConfig, monitor: MonitorInfo, density: "compact" | "expanded"): WidgetConfig {
+  if (widget.kind !== "media") return widget;
+  const [width, height] = density === "compact" ? [360, 144] : [440, 240];
+  return fitWidget({ ...widget, mediaDensity: density, width, height }, monitor);
 }

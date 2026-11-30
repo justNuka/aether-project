@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "widget-media",
+  "description": "Explicitly interactive media widgets may control only their own active media session.",
+  "windows": [
+    "widget-media-*"
+  ],
+  "permissions": [
+    "allow-control-media"
+  ]
+}

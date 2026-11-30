@@ -45,6 +45,8 @@ fn main() {
             desktop::set_preview_surface,
             widgets::get_widgets,
             widgets::get_io_sources,
+            widgets::get_media_sources,
+            widgets::control_media,
             widgets::save_widgets,
             widgets::edit_widgets,
             widgets::drag_widget

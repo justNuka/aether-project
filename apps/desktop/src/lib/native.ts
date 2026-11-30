@@ -64,7 +64,7 @@ export function setPreviewSurface(enabled: boolean, mode: PreviewMode): Promise<
 export const widgetColors = ["violet", "blue", "green", "neutral"] as const;
 export type WidgetColor = (typeof widgetColors)[number];
 
-export const widgetKinds = ["clock", "cpu", "ram", "gpu", "temperature", "network", "storage"] as const;
+export const widgetKinds = ["clock", "cpu", "ram", "gpu", "temperature", "network", "storage", "media"] as const;
 export type WidgetKind = (typeof widgetKinds)[number];
 export const metricStyles = ["graph", "ring", "bar"] as const;
 export type MetricStyle = (typeof metricStyles)[number];
@@ -95,6 +95,9 @@ export interface WidgetConfig {
   storageVolume?: string | null;
   storageView?: "capacity" | "activity" | "combined";
   storageDensity?: "compact" | "expanded";
+  mediaSource?: string;
+  mediaDensity?: "compact" | "expanded";
+  mediaControls?: boolean;
 }
 
 export interface WidgetLayout {
@@ -149,4 +152,14 @@ export interface IoSources {
 
 export function getIoSources(): Promise<IoSources> {
   return invoke<IoSources>("get_io_sources");
+}
+
+export interface MediaSources {
+  available: boolean;
+  current: string | null;
+  sources: string[];
+}
+
+export function getMediaSources(): Promise<MediaSources> {
+  return invoke<MediaSources>("get_media_sources");
 }
