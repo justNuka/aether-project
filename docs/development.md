@@ -174,3 +174,8 @@ PR #23: 17 checks passed, previous/next N/A, timeline steps and slow seek/track 
 ### Media layout polish
 
 PR #24: all 11 targeted responsiveness checks passed; maintainer reports visual content jumps during commands and missing timeline before interaction in compact mode. Test the permanent progress track in passive and interactive modes, before hover/focus/click, at both preset sizes. Check pause/resume, seek, track change, pending/refused actions, unsupported seek and unknown duration (empty track, unknown time), long/empty metadata and small manual resize. Confirm unaffected widgets, click-through and edit behavior. No benchmark needed solely for this presentation change unless a regression is observed.
+
+
+### Advanced sensor feasibility
+
+PR #25 layout acceptance: seven of seven checks passed, further optimization deferred. The optional advanced hardware provider is a separate research task, not part of the native widget engine or a prerequisite for the Dock. See ADR 0019 and [manual probe instructions](../tools/hardware-probe/README.md). Run first on an approved personal Windows machine as a standard user. Restore the exact package, review the generated lockfile, build and run the pure self-test before opening the hardware provider. Do not install a driver or elevate merely for the probe. Record missing/available CPU/GPU temperature, clock, power and other requested values, then compare with a trusted monitor on the same hardware. Optional storage/motherboard groups require explicit flags. No new runtime dependencies or Windows shell changes.
