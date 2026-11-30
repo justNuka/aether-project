@@ -28,6 +28,8 @@ const MAX_SESSIONS: u32 = 32;
 const MAX_ART: u64 = 256 * 1024;
 const MAX_ART_EDGE: u32 = 2048;
 const CADENCE: Duration = Duration::from_secs(2);
+const COMMAND_REFRESH: Duration = Duration::from_millis(250);
+const COMMAND_REFRESH_WINDOW: Duration = Duration::from_millis(1500);
 const MAX_AGE: Duration = Duration::from_secs(8);
 const REQUEST_AGE: Duration = Duration::from_secs(3);
 static COLLECTING: AtomicBool = AtomicBool::new(false);
@@ -58,6 +60,9 @@ pub struct MediaSample {
     pub artist: String,
     pub album: String,
     pub playing: bool,
+    pub playback_rate: f64,
+    #[serde(skip)]
+    pub measured_at: Instant,
     pub can_play: bool,
     pub can_pause: bool,
     pub can_previous: bool,
@@ -307,7 +312,13 @@ fn sample(session: Session, old: Option<&Entry>, stop: &AtomicBool) -> Option<En
         (artwork(&properties), Instant::now())
     };
     let revision = same_track.map_or_else(|| NEXT_REVISION.fetch_add(1, Ordering::Relaxed), |old| old.sample.revision);
-    let rate = playback.PlaybackRate().and_then(|value| value.Value()).unwrap_or(1.0);
+    let rate = playback
+        .PlaybackRate()
+        .and_then(|value| value.Value())
+        .ok()
+        .filter(|rate| rate.is_finite() && (0.0..=16.0).contains(rate))
+        .unwrap_or(1.0);
+    let measured_at = Instant::now();
     let (position_ms, duration_ms, min_seek_ms, max_seek_ms) = timeline(&session, playing, rate);
     let can_seek = controls.IsPlaybackPositionEnabled().unwrap_or(false)
         && min_seek_ms.zip(max_seek_ms).zip(duration_ms).is_some_and(|((min, max), duration)| min < max && max <= duration);
@@ -316,6 +327,8 @@ fn sample(session: Session, old: Option<&Entry>, stop: &AtomicBool) -> Option<En
         art_at,
         sample: Arc::new(MediaSample {
             revision, source, title, artist, album, playing,
+            playback_rate: rate,
+            measured_at,
             can_play: controls.IsPlayEnabled().unwrap_or(false),
             can_pause: controls.IsPauseEnabled().unwrap_or(false),
             can_previous: controls.IsPreviousEnabled().unwrap_or(false),
@@ -374,6 +387,14 @@ fn execute(manager: &Manager, targets: &[MediaTarget], entries: &BTreeMap<u32, E
     }
 }
 
+fn refresh_delay(fast_until: Option<Instant>, now: Instant) -> Duration {
+    if fast_until.is_some_and(|until| now < until) {
+        COMMAND_REFRESH
+    } else {
+        CADENCE
+    }
+}
+
 type Latest = Arc<Mutex<Option<(Instant, Arc<MediaSnapshot>)>>>;
 
 pub struct MediaReader {
@@ -389,7 +410,10 @@ impl Drop for MediaReader {
 }
 
 impl MediaReader {
-    pub fn start(targets: Vec<MediaTarget>) -> Option<Self> {
+    pub fn start(
+        targets: Vec<MediaTarget>,
+        on_publish: impl Fn(Arc<MediaSnapshot>) + Send + 'static,
+    ) -> Option<Self> {
         if targets.is_empty() || COLLECTING.swap(true, Ordering::AcqRel) {
             return None;
         }
@@ -405,6 +429,7 @@ impl MediaReader {
             let mut manager = None;
             let mut retry_at = Instant::now();
             let mut entries = BTreeMap::<u32, Entry>::new();
+            let mut fast_until: Option<Instant> = None;
             while !cancelled.load(Ordering::Acquire) {
                 let started = Instant::now();
                 if manager.is_none() && started >= retry_at {
@@ -439,14 +464,24 @@ impl MediaReader {
                     }
                 }
                 entries = next;
+                let snapshot = Arc::new(snapshot);
                 if let Ok(mut output) = output.lock() {
-                    *output = Some((started, Arc::new(snapshot)));
+                    *output = Some((started, snapshot.clone()));
+                }
+                // The callback only schedules local presentation; no WinRT
+                // handles or provider calls cross the platform boundary.
+                if !cancelled.load(Ordering::Acquire) && started.elapsed() < MAX_AGE {
+                    on_publish(snapshot);
                 }
                 // At most one command before refreshing the snapshot, no
                 // unbounded queue or repeated key injection.
-                match receiver.recv_timeout(CADENCE) {
+                let wait = refresh_delay(fast_until, Instant::now());
+                match receiver.recv_timeout(wait) {
                     Ok(request) => {
                         let result = manager.as_ref().ok_or("unavailable").and_then(|manager| execute(manager, &targets, &entries, &request, &cancelled));
+                        if result.is_ok() {
+                            fast_until = Some(Instant::now() + COMMAND_REFRESH_WINDOW);
+                        }
                         let _ = request.reply.send(result);
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -477,6 +512,15 @@ impl MediaReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_refresh_is_bounded_and_returns_to_idle_cadence() {
+        let now = Instant::now();
+        assert_eq!(refresh_delay(None, now), CADENCE);
+        let until = now + COMMAND_REFRESH_WINDOW;
+        assert_eq!(refresh_delay(Some(until), now), COMMAND_REFRESH);
+        assert_eq!(refresh_delay(Some(until), until), CADENCE);
+    }
 
     #[test]
     fn source_and_timeline_bounds() {
