@@ -5,14 +5,17 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
 
 use windows_sys::Win32::{
-    NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2},
+    NetworkManagement::IpHelper::{
+        FreeMibTable, GetBestInterface, GetBestInterfaceEx, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
+    },
+    Networking::WinSock::{AF_INET6, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN6},
     Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives},
     System::Performance::PDH_HCOUNTER,
 };
@@ -40,6 +43,7 @@ pub struct InterfaceChoice {
 pub struct IoSources {
     pub interfaces: Option<Vec<InterfaceChoice>>,
     pub volumes: Option<Vec<String>>,
+    pub automatic_interface: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -167,10 +171,56 @@ fn is_fixed(volume: &str) -> bool {
     })
 }
 
+// Reference destinations for local routing-table lookups only: no packets,
+// sockets, DNS queries or connectivity checks.
+fn route_indices() -> [Option<u32>; 2] {
+    let mut index = 0;
+    // SAFETY: IPv4 in network byte order; writable output index.
+    let status = unsafe { GetBestInterface(u32::from_ne_bytes([1, 1, 1, 1]), &mut index) };
+    let ipv4 = (status == 0 && index != 0).then_some(index);
+    let address = SOCKADDR_IN6 {
+        sin6_family: AF_INET6,
+        sin6_addr: IN6_ADDR {
+            u: IN6_ADDR_0 {
+                Byte: [0x26, 0x06, 0x47, 0, 0x47, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x11],
+            },
+        },
+        ..SOCKADDR_IN6::default()
+    };
+    index = 0;
+    // SAFETY: initialized IPv6 sockaddr and writable index.
+    let status = unsafe { GetBestInterfaceEx((&address as *const SOCKADDR_IN6).cast(), &mut index) };
+    let ipv6 = (status == 0 && index != 0).then_some(index);
+    [ipv4, ipv6]
+}
+
+fn select_automatic(rows: &[Interface], routes: [Option<u32>; 2]) -> Option<&Interface> {
+    for index in routes.into_iter().flatten() {
+        if let Some(row) = rows
+            .iter()
+            .find(|row| row.index == index && row.choice.connected)
+        {
+            return Some(row);
+        }
+    }
+    // LAN-only fallback: never guess between several connected candidates.
+    let mut candidates = rows
+        .iter()
+        .filter(|row| row.choice.connected && matches!(row.kind, ETHERNET | WIFI));
+    let first = candidates.next()?;
+    candidates.next().is_none().then_some(first)
+}
+
 pub fn sources() -> IoSources {
+    let rows = interfaces();
+    let automatic_interface = rows
+        .as_ref()
+        .and_then(|rows| select_automatic(rows, route_indices()))
+        .map(|row| row.choice.id.clone());
     IoSources {
-        interfaces: interfaces().map(|rows| rows.into_iter().map(|row| row.choice).collect()),
+        interfaces: rows.map(|rows| rows.into_iter().map(|row| row.choice).collect()),
         volumes: fixed_volumes(),
+        automatic_interface,
     }
 }
 
@@ -181,6 +231,7 @@ pub struct NetworkSample {
     pub upload: Option<f64>,
     pub utilization: Option<f64>,
     pub connected: bool,
+    pub source_revision: Option<u32>,
 }
 
 fn rate(old: u64, new: u64, elapsed: f64) -> Option<f64> {
@@ -212,14 +263,19 @@ fn network_delta(old: &Interface, new: &Interface, elapsed: f64) -> NetworkSampl
             .zip(fraction(upload, new.transmit_speed))
             .map(|(rx, tx)| rx.max(tx)),
         connected: true,
+        source_revision: None,
     }
 }
+
+// Opaque process-local history epoch, not an interface identifier.
+static NEXT_AUTO_REVISION: AtomicU32 = AtomicU32::new(1);
 
 #[derive(Default)]
 struct NetworkReader {
     previous: BTreeMap<String, Interface>,
     at: Option<Instant>,
     last_automatic: Option<String>,
+    automatic_revision: u32,
 }
 
 impl NetworkReader {
@@ -230,16 +286,7 @@ impl NetworkReader {
             self.last_automatic = None;
             return (BTreeMap::new(), None);
         };
-        // Auto selects one connected Ethernet/Wi-Fi interface deterministically,
-        // preferring the highest reported link speed; virtual Ethernet may qualify.
-        let automatic = rows
-            .iter()
-            .filter(|row| row.choice.connected && matches!(row.kind, ETHERNET | WIFI))
-            .max_by_key(|row| {
-                let speed = row.receive_speed.min(row.transmit_speed);
-                if speed == u64::MAX { 0 } else { speed }
-            })
-            .map(|row| row.choice.id.clone());
+        let automatic = select_automatic(&rows, route_indices()).map(|row| row.choice.id.clone());
         let elapsed = self.at.map(|old| now.duration_since(old).as_secs_f64());
         let readings: BTreeMap<_, _> = rows
             .iter()
@@ -260,15 +307,21 @@ impl NetworkReader {
             .collect();
         // Clear automatic history on a source change instead of joining
         // unrelated interface rates into a single graph.
+        let changed = self.last_automatic != automatic;
+        if changed {
+            self.automatic_revision = NEXT_AUTO_REVISION.fetch_add(1, Ordering::Relaxed);
+        }
         let auto_sample = automatic.as_ref().and_then(|id| {
-            if self.last_automatic.as_ref() == Some(id) {
-                readings.get(id).copied()
-            } else {
-                Some(NetworkSample {
+            let mut sample = if changed {
+                NetworkSample {
                     connected: true,
                     ..NetworkSample::default()
-                })
-            }
+                }
+            } else {
+                readings.get(id).copied()?
+            };
+            sample.source_revision = Some(self.automatic_revision);
+            Some(sample)
         });
         self.last_automatic = automatic;
         self.previous = rows
@@ -481,6 +534,34 @@ mod tests {
         assert!(valid_interface_id(""));
         assert!(valid_interface_id("0123456789abcdef0123456789abcdef"));
         assert!(!valid_interface_id("0123456789abcdef0123456789abcdeZ"));
+    }
+
+    #[test]
+    fn automatic_prefers_route_over_link_speed_and_never_guesses() {
+        let adapter = |index: u32, kind, connected, speed| Interface {
+            choice: InterfaceChoice {
+                id: index.to_string(),
+                label: String::new(),
+                connected,
+            },
+            kind,
+            index,
+            received: 0,
+            sent: 0,
+            receive_speed: speed,
+            transmit_speed: speed,
+        };
+        let mut rows = vec![
+            adapter(1, ETHERNET, true, 10_000_000_000),
+            adapter(2, WIFI, true, 100_000_000),
+            adapter(3, 131, true, 1_000_000),
+        ];
+        assert_eq!(select_automatic(&rows, [Some(2), Some(1)]).unwrap().index, 2);
+        assert_eq!(select_automatic(&rows, [None, Some(3)]).unwrap().index, 3);
+        assert!(select_automatic(&rows, [None, None]).is_none());
+        rows[1].choice.connected = false;
+        assert_eq!(select_automatic(&rows, [Some(2), Some(3)]).unwrap().index, 3);
+        assert_eq!(select_automatic(&rows, [Some(2), None]).unwrap().index, 1);
     }
 
     #[test]
