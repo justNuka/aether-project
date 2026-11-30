@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use aether_windows::{
     MonitorInfo,
     io_metrics::{valid_interface_id, valid_volume},
+    media::valid_source,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,7 @@ pub enum WidgetKind {
     Temperature,
     Network,
     Storage,
+    Media,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +95,10 @@ impl StorageDensity {
     }
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 fn default_refresh() -> u8 {
     1
 }
@@ -131,6 +137,12 @@ pub struct WidgetConfig {
     pub storage_view: StorageView,
     #[serde(default, skip_serializing_if = "StorageDensity::is_default")]
     pub storage_density: StorageDensity,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub media_source: String,
+    #[serde(default, skip_serializing_if = "StorageDensity::is_default")]
+    pub media_density: StorageDensity,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub media_controls: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +183,8 @@ impl WidgetLayout {
                 || !(20..=100).contains(&widget.opacity)
                 || !matches!(widget.refresh_seconds, 1 | 2 | 5)
                 || !valid_interface_id(&widget.network_interface)
+                || !valid_source(&widget.media_source)
+                || (widget.media_controls && widget.kind != WidgetKind::Media)
                 || widget
                     .storage_volume
                     .as_deref()
@@ -244,6 +258,13 @@ impl SurfacePlan {
         self.members[0].config.id
     }
 
+    pub fn interactive_media(&self) -> bool {
+        !self.editing
+            && self.members.len() == 1
+            && self.members[0].config.kind == WidgetKind::Media
+            && self.members[0].config.media_controls
+    }
+
     pub fn contains(&self, id: u32) -> bool {
         self.members.iter().any(|member| member.config.id == id)
     }
@@ -251,7 +272,11 @@ impl SurfacePlan {
     fn try_add(&mut self, member: &SurfaceMember) -> bool {
         let bounds = &self.bounds;
         let placement = &member.placement;
-        if bounds.monitor != placement.monitor || self.mode != member.config.mode {
+        if self.interactive_media()
+            || (member.config.kind == WidgetKind::Media && member.config.media_controls)
+            || bounds.monitor != placement.monitor
+            || self.mode != member.config.mode
+        {
             return false;
         }
         let left = i64::from(bounds.x.min(placement.x));
@@ -292,6 +317,7 @@ pub fn plan_surfaces(
         if !editing
             && !individual
             && member.config.mode != PreviewMode::Normal
+            && !(member.config.kind == WidgetKind::Media && member.config.media_controls)
             && plans.iter_mut().any(|plan| plan.try_add(&member))
         {
             continue;
@@ -379,6 +405,9 @@ mod tests {
             storage_volume: None,
             storage_view: StorageView::Capacity,
             storage_density: StorageDensity::Expanded,
+            media_source: String::new(),
+            media_density: StorageDensity::Expanded,
+            media_controls: false,
         }
     }
 
@@ -621,6 +650,30 @@ mod tests {
             serde_json::from_value::<WidgetConfig>(thermal).unwrap(),
             widget
         );
+    }
+
+    #[test]
+    fn media_configuration_is_opt_in_and_validated() {
+        let mut widget = clock();
+        let legacy = serde_json::to_value(&widget).unwrap();
+        assert!(legacy.get("mediaControls").is_none());
+        assert!(!serde_json::from_value::<WidgetConfig>(legacy).unwrap().media_controls);
+        widget.kind = WidgetKind::Media;
+        widget.media_controls = true;
+        widget.media_source = "Spotify.exe".into();
+        widget.media_density = StorageDensity::Compact;
+        let mut layout = WidgetLayout {
+            widgets: vec![widget],
+            ..WidgetLayout::default()
+        };
+        assert!(layout.validate().is_ok());
+        let json = serde_json::to_vec(&layout).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<WidgetLayout>(&json).unwrap(),
+            layout
+        );
+        layout.widgets[0].kind = WidgetKind::Clock;
+        assert!(layout.validate().is_err());
     }
 
     #[test]

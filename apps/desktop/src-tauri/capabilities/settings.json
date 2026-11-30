@@ -9,6 +9,7 @@
     "allow-set-preview-surface",
     "allow-get-widgets",
     "allow-get-io-sources",
+    "allow-get-media-sources",
     "allow-save-widgets",
     "allow-edit-widgets"
   ]
