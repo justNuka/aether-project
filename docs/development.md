@@ -170,3 +170,7 @@ PR #22 targeted acceptance: nine passed, one not tested (network switch unavaila
 ## Media responsiveness follow-up
 
 PR #23: 17 checks passed, previous/next N/A, timeline steps and slow seek/track changes reported. Record new native snapshot delivery and local timeline projection in ADR 0018. Re-test a playing track for smooth second-by-second time display and progress, pause/resume, seek forward/back (including drag), track changes when supported, provider refusal, rapid switching during seek, disable and quit. Report approximate click-to-observed-update latency and player if noticeable; no full benchmark required to check functional behavior, but repeat the verified ten-widget passive-media scenario on the same laptop to check the new presentation cadence. Prior benchmark is documented separately.
+
+### Media layout polish
+
+PR #24: all 11 targeted responsiveness checks passed; maintainer reports visual content jumps during commands and missing timeline before interaction in compact mode. Test the permanent progress track in passive and interactive modes, before hover/focus/click, at both preset sizes. Check pause/resume, seek, track change, pending/refused actions, unsupported seek and unknown duration (empty track, unknown time), long/empty metadata and small manual resize. Confirm unaffected widgets, click-through and edit behavior. No benchmark needed solely for this presentation change unless a regression is observed.
