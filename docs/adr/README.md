@@ -20,3 +20,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0016 — Routing-aware network selection and combined storage](0016-network-auto-and-combined-storage.md)
 - [0017 — Local media sessions and scoped interaction](0017-local-media-sessions.md)
 - [0018 — Local media timeline and immediate snapshot publication](0018-media-responsiveness.md)
+- [0019 — Advanced hardware sensor provider feasibility](0019-advanced-hardware-provider.md)

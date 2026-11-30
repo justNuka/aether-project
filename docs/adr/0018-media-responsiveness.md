@@ -1,6 +1,6 @@
 # ADR 0018 — Local media timeline and immediate snapshot publication
 
-Status: Accepted for the reported Windows configuration; layout polish follow-up pending.
+Status: Accepted for the reported Windows configuration; layout polish accepted.
 
 PR #23 polls native sessions about every two seconds plus provider latency; the independent widget watcher can wait another second before forwarding a snapshot. The command queue already wakes an idle native worker immediately. Slow provider calls and artwork reads can still delay dispatch or observation. The maintainer reported two-second jumps in the displayed timeline and slow seek/track changes; actual command latency has not been measured.
 
@@ -17,3 +17,7 @@ Validation: unit cases for 1x/2x/0.5x prediction, pause, duration bound, invalid
 Maintainer reports all 11 targeted PR #24 checks passed: second-by-second timeline, smooth slider, pause/resume, forward/back seek, track change, play/pause responsiveness, 2x playback, session closure, and disable/exit. Two visual issues remain: content shifts slightly during commands (especially pause), and the progress bar is not visible before interaction in compact mode. The existing conditional status row and swapping progress/range elements with different heights are plausible causes; the exact WebView2 paint behavior has not been independently reproduced. Follow-up keeps a permanent progress track under a transparent seek input, reserves the command status row in interactive mode, fixes metadata line heights and control dimensions, and gives the main content and timeline separate grid rows. Missing timeline remains an empty track with unknown times, not an invented zero-percent reading. No native cadence or authorization changes. At very short manually resized heights, secondary metadata is hidden to prioritize title, controls and timeline.
 
 Isolated Chromium layout fixture using the relevant HTML/CSS passed 24 transitions (360x144, 440x240, and 160x80 in both densities at the minimum size, passive/interactive; command status, seek capability and empty/long metadata changes). Main/cover/title/track/time bounds stable within 0.1 CSS px. This is not a full app or WebView2 integration test. Recheck both preset sizes and manually resized tiles on Windows before acceptance.
+
+## Layout acceptance — 2026-11-30
+
+Maintainer reports all seven PR #25 checks passed: no content jumps during play/pause, seek or track changes, visible timeline before interaction in compact passive and interactive modes, visible expanded timeline and manual resize. Further optimization deferred at maintainer request. No new benchmark collected. This closes the reported media layout issues on the tested configuration, not a general compatibility claim.
