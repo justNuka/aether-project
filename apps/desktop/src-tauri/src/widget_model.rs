@@ -669,8 +669,14 @@ mod tests {
         let build = |first: WidgetConfig, second: WidgetConfig| {
             plan_surfaces(
                 vec![
-                    SurfaceMember { config: first, placement: placement.clone() },
-                    SurfaceMember { config: second, placement: placement.clone() },
+                    SurfaceMember {
+                        config: first,
+                        placement: placement.clone(),
+                    },
+                    SurfaceMember {
+                        config: second,
+                        placement: placement.clone(),
+                    },
                 ],
                 false,
                 false,
@@ -692,7 +698,11 @@ mod tests {
         let mut widget = clock();
         let legacy = serde_json::to_value(&widget).unwrap();
         assert!(legacy.get("mediaControls").is_none());
-        assert!(!serde_json::from_value::<WidgetConfig>(legacy).unwrap().media_controls);
+        assert!(
+            !serde_json::from_value::<WidgetConfig>(legacy)
+                .unwrap()
+                .media_controls
+        );
         widget.kind = WidgetKind::Media;
         widget.media_controls = true;
         widget.media_source = "Spotify.exe".into();

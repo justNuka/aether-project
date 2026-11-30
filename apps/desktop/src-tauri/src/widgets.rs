@@ -16,7 +16,7 @@ use aether_windows::{
     focus::FocusWake,
     hardware::HardwareReader,
     io_metrics::{IoReader, IoSources},
-    media::{MediaAction, MediaReader, MediaSample, MediaSources, MediaTarget},
+    media::{MediaAction, MediaReader, MediaSample, MediaSnapshot, MediaSources, MediaTarget},
     metrics::SystemSampler,
 };
 use serde::Serialize;
@@ -475,6 +475,99 @@ fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
     }
 }
 
+// Used by the periodic recovery watcher and immediate media publication.
+// Both callers serialize through WidgetGate; failed delivery can be retried
+// by the existing watcher without increasing its polling rate.
+fn deliver_media(running: &mut RunningWidget, media_snapshot: Option<&MediaSnapshot>, now: Instant) {
+    let mut media_deliveries = BTreeMap::new();
+    let mut changed_media = Vec::new();
+    let mut sent_art = Vec::new();
+    for member in &running.plan.members {
+        let config = &member.config;
+        if config.kind != WidgetKind::Media {
+            continue;
+        }
+        let current = media_snapshot
+            .and_then(|snapshot| snapshot.samples.get(&config.id))
+            .cloned();
+        let previous = running.last_media.get(&config.id);
+        let unchanged = match (previous, &current) {
+            (Some(Some(old)), Some(new)) => Arc::ptr_eq(old, new),
+            (Some(None), None) => true,
+            _ => false,
+        };
+        if unchanged {
+            continue;
+        }
+        let payload = if let Some(current) = &current {
+            let same_art = running
+                .last_media_art
+                .get(&config.id)
+                .is_some_and(|at| now.duration_since(*at) < Duration::from_secs(30))
+                && previous.and_then(Option::as_ref).is_some_and(|old| {
+                    old.revision == current.revision && old.artwork == current.artwork
+                });
+            let mut data = (**current).clone();
+            if same_art {
+                data.artwork = None;
+            } else {
+                sent_art.push(config.id);
+            }
+            let mut payload = serde_json::to_value(data).unwrap_or_default();
+            if let Some(object) = payload.as_object_mut() {
+                object.insert(
+                    "sampleAgeMs".into(),
+                    serde_json::json!(current.measured_at.elapsed().as_millis() as u64),
+                );
+                if same_art {
+                    object.remove("artwork");
+                }
+            }
+            payload
+        } else {
+            serde_json::Value::Null
+        };
+        media_deliveries.insert(config.id, payload);
+        changed_media.push((config.id, current));
+    }
+    if !media_deliveries.is_empty() {
+        let json = serde_json::json!(media_deliveries);
+        if running
+            .window
+            .eval(format!("window.__AETHER_MEDIA__?.({json});"))
+            .is_ok()
+        {
+            running.last_media.extend(changed_media);
+            for id in sent_art {
+                running.last_media_art.insert(id, now);
+            }
+        }
+    }
+}
+
+fn publish_media(app: &AppHandle, generation: u64, snapshot: &Arc<MediaSnapshot>) {
+    let gate = app.state::<WidgetGate>();
+    let Ok(mut state) = gate.0.try_lock() else {
+        return;
+    };
+    if state.generation != generation
+        || desktop::is_shutting_down()
+        || !state
+            .media
+            .as_ref()
+            .and_then(MediaReader::latest)
+            .is_some_and(|current| Arc::ptr_eq(&current, snapshot))
+    {
+        return;
+    }
+    let state = &mut *state;
+    for (id, running) in &mut state.running {
+        if !state.errors.contains_key(id) {
+            deliver_media(running, Some(snapshot.as_ref()), Instant::now());
+        }
+    }
+}
+
 fn start_watch(app: &AppHandle, state: &mut WidgetState) {
     state.generation = state.generation.wrapping_add(1);
     if state.running.is_empty() {
@@ -542,16 +635,17 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                 state.media_targets = targets;
             }
             if state.media.is_none() && !state.media_targets.is_empty() {
-                state.media = MediaReader::start(state.media_targets.clone());
+                let media_app = app.clone();
+                state.media = MediaReader::start(state.media_targets.clone(), move |snapshot| {
+                    publish_media(&media_app, generation, &snapshot);
+                });
             }
             let media_snapshot = state.media.as_ref().and_then(MediaReader::latest);
             let wants_metrics = state.running.iter().any(|(id, running)| {
                 !errors.contains_key(id)
-                    && running
-                        .plan
-                        .members
-                        .iter()
-                        .any(|member| !matches!(member.config.kind, WidgetKind::Clock | WidgetKind::Media))
+                    && running.plan.members.iter().any(|member| {
+                        !matches!(member.config.kind, WidgetKind::Clock | WidgetKind::Media)
+                    })
             });
             let hardware_members = state
                 .running
@@ -643,64 +737,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                     running.last_foreground = desktop_foreground;
                     running.recovery = RecoveryBudget::default();
                 }
-                let mut media_deliveries = BTreeMap::new();
-                let mut changed_media = Vec::new();
-                let mut sent_art = Vec::new();
-                for member in &running.plan.members {
-                    let config = &member.config;
-                    if config.kind != WidgetKind::Media {
-                        continue;
-                    }
-                    let current = media_snapshot
-                        .as_ref()
-                        .and_then(|snapshot| snapshot.samples.get(&config.id))
-                        .cloned();
-                    let previous = running.last_media.get(&config.id);
-                    let unchanged = match (previous, &current) {
-                        (Some(Some(old)), Some(new)) => Arc::ptr_eq(old, new),
-                        (Some(None), None) => true,
-                        _ => false,
-                    };
-                    if unchanged {
-                        continue;
-                    }
-                    let payload = if let Some(current) = &current {
-                        let same_art = running.last_media_art.get(&config.id).is_some_and(|at| now.duration_since(*at) < Duration::from_secs(30)) && previous
-                            .and_then(Option::as_ref)
-                            .is_some_and(|old| {
-                                old.revision == current.revision
-                                    && old.artwork == current.artwork
-                            });
-                        let mut data = (**current).clone();
-                        if same_art {
-                            data.artwork = None;
-                        } else {
-                            sent_art.push(config.id);
-                        }
-                        let mut payload = serde_json::to_value(data).unwrap_or_default();
-                        if same_art && let Some(object) = payload.as_object_mut() {
-                            object.remove("artwork");
-                        }
-                        payload
-                    } else {
-                        serde_json::Value::Null
-                    };
-                    media_deliveries.insert(config.id, payload);
-                    changed_media.push((config.id, current));
-                }
-                if !media_deliveries.is_empty() {
-                    let json = serde_json::json!(media_deliveries);
-                    if running
-                        .window
-                        .eval(format!("window.__AETHER_MEDIA__?.({json});"))
-                        .is_ok()
-                    {
-                        running.last_media.extend(changed_media);
-                        for id in sent_art {
-                            running.last_media_art.insert(id, now);
-                        }
-                    }
-                }
+                deliver_media(running, media_snapshot.as_deref(), now);
                 if let Some(sample) = sample {
                     let due: Vec<_> = running
                         .plan

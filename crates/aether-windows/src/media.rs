@@ -28,6 +28,8 @@ const MAX_SESSIONS: u32 = 32;
 const MAX_ART: u64 = 256 * 1024;
 const MAX_ART_EDGE: u32 = 2048;
 const CADENCE: Duration = Duration::from_secs(2);
+const COMMAND_REFRESH: Duration = Duration::from_millis(250);
+const COMMAND_REFRESH_WINDOW: Duration = Duration::from_millis(1500);
 const MAX_AGE: Duration = Duration::from_secs(8);
 const REQUEST_AGE: Duration = Duration::from_secs(3);
 static COLLECTING: AtomicBool = AtomicBool::new(false);
@@ -40,7 +42,11 @@ pub fn valid_source(value: &str) -> bool {
 }
 
 fn clean(value: String) -> String {
-    value.chars().filter(|ch| !ch.is_control()).take(256).collect()
+    value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(256)
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +64,9 @@ pub struct MediaSample {
     pub artist: String,
     pub album: String,
     pub playing: bool,
+    pub playback_rate: f64,
+    #[serde(skip)]
+    pub measured_at: Instant,
     pub can_play: bool,
     pub can_pause: bool,
     pub can_previous: bool,
@@ -71,7 +80,10 @@ pub struct MediaSample {
     pub artwork: Option<Arc<str>>,
 }
 
-fn serialize_artwork<S: serde::Serializer>(value: &Option<Arc<str>>, serializer: S) -> Result<S::Ok, S::Error> {
+fn serialize_artwork<S: serde::Serializer>(
+    value: &Option<Arc<str>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     value.as_deref().serialize(serializer)
 }
 
@@ -154,8 +166,15 @@ impl Sessions {
                 complete = false;
             }
         }
-        let current = manager.GetCurrentSession().ok().filter(|session| app_id(session).is_some());
-        Some(Self { current, items, complete })
+        let current = manager
+            .GetCurrentSession()
+            .ok()
+            .filter(|session| app_id(session).is_some());
+        Some(Self {
+            current,
+            items,
+            complete,
+        })
     }
 
     fn select(&self, source: &str) -> Option<Session> {
@@ -181,7 +200,11 @@ impl Sessions {
         }
         sources.sort();
         sources.dedup();
-        MediaSources { available: true, current, sources }
+        MediaSources {
+            available: true,
+            current,
+            sources,
+        }
     }
 }
 
@@ -217,8 +240,12 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
             return None;
         }
         if matches!(marker, 0xc0 | 0xc1 | 0xc2) && length >= 8 {
-            let h = u32::from(u16::from_be_bytes(bytes.get(at + 3..at + 5)?.try_into().ok()?));
-            let w = u32::from(u16::from_be_bytes(bytes.get(at + 5..at + 7)?.try_into().ok()?));
+            let h = u32::from(u16::from_be_bytes(
+                bytes.get(at + 3..at + 5)?.try_into().ok()?,
+            ));
+            let w = u32::from(u16::from_be_bytes(
+                bytes.get(at + 5..at + 7)?.try_into().ok()?,
+            ));
             return bounded(w, h).then_some("image/jpeg");
         }
         at += length;
@@ -227,7 +254,13 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn artwork(properties: &Properties) -> Option<Arc<str>> {
-    let stream = properties.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
+    let stream = properties
+        .Thumbnail()
+        .ok()?
+        .OpenReadAsync()
+        .ok()?
+        .join()
+        .ok()?;
     let size = stream.Size().ok()?;
     if size == 0 || size > MAX_ART {
         return None;
@@ -247,36 +280,55 @@ fn relative_ms(ticks: i64, start: i64) -> Option<u64> {
     u64::try_from(delta).ok().map(|value| value / 10_000)
 }
 
-fn timeline(session: &Session, playing: bool, rate: f64) -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
+fn timeline(
+    session: &Session,
+    playing: bool,
+    rate: f64,
+) -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
     let Ok(timeline) = session.GetTimelineProperties() else {
         return (None, None, None, None);
     };
-    let (Ok(start), Ok(end), Ok(position)) = (timeline.StartTime(), timeline.EndTime(), timeline.Position()) else {
+    let (Ok(start), Ok(end), Ok(position)) = (
+        timeline.StartTime(),
+        timeline.EndTime(),
+        timeline.Position(),
+    ) else {
         return (None, None, None, None);
     };
     let start = start.Duration;
     let Some(duration) = relative_ms(end.Duration, start).filter(|value| *value > 0) else {
         return (None, None, None, None);
     };
-    let mut position = relative_ms(position.Duration.max(start), start).unwrap_or(0).min(duration);
+    let mut position = relative_ms(position.Duration.max(start), start)
+        .unwrap_or(0)
+        .min(duration);
     // WinRT DateTime is 100ns since 1601. Estimate only from a sane,
     // timestamp with a bounded age and a valid playback rate.
     if playing
         && let Ok(updated) = timeline.LastUpdatedTime()
         && let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH)
     {
-        let now_ticks = i64::try_from(now.as_nanos() / 100).ok()
+        let now_ticks = i64::try_from(now.as_nanos() / 100)
+            .ok()
             .and_then(|ticks| ticks.checked_add(116_444_736_000_000_000));
         if let Some(elapsed) = now_ticks.and_then(|ticks| relative_ms(ticks, updated.UniversalTime))
             && elapsed <= duration.min(86_400_000)
             && rate.is_finite()
             && (0.0..=16.0).contains(&rate)
         {
-            position = position.saturating_add((elapsed as f64 * rate) as u64).min(duration);
+            position = position
+                .saturating_add((elapsed as f64 * rate) as u64)
+                .min(duration);
         }
     }
-    let min = timeline.MinSeekTime().ok().and_then(|value| relative_ms(value.Duration, start));
-    let max = timeline.MaxSeekTime().ok().and_then(|value| relative_ms(value.Duration, start));
+    let min = timeline
+        .MinSeekTime()
+        .ok()
+        .and_then(|value| relative_ms(value.Duration, start));
+    let max = timeline
+        .MaxSeekTime()
+        .ok()
+        .and_then(|value| relative_ms(value.Duration, start));
     (Some(position), Some(duration), min, max)
 }
 
@@ -299,15 +351,26 @@ fn sample(session: Session, old: Option<&Entry>, stop: &AtomicBool) -> Option<En
     let artist = clean(properties.Artist().unwrap_or_default().to_string());
     let album = clean(properties.AlbumTitle().unwrap_or_default().to_string());
     let same_track = old.filter(|old| {
-        old.session == session && old.sample.title == title && old.sample.artist == artist && old.sample.album == album
+        old.session == session
+            && old.sample.title == title
+            && old.sample.artist == artist
+            && old.sample.album == album
     });
-    let (artwork, art_at) = if let Some(old) = same_track.filter(|old| old.art_at.elapsed() < Duration::from_secs(30)) {
+    let (artwork, art_at) = if let Some(old) =
+        same_track.filter(|old| old.art_at.elapsed() < Duration::from_secs(30))
+    {
         (old.sample.artwork.clone(), old.art_at)
     } else {
         (artwork(&properties), Instant::now())
     };
     let revision = same_track.map_or_else(|| NEXT_REVISION.fetch_add(1, Ordering::Relaxed), |old| old.sample.revision);
-    let rate = playback.PlaybackRate().and_then(|value| value.Value()).unwrap_or(1.0);
+    let rate = playback
+        .PlaybackRate()
+        .and_then(|value| value.Value())
+        .ok()
+        .filter(|rate| rate.is_finite() && (0.0..=16.0).contains(rate))
+        .unwrap_or(1.0);
+    let measured_at = Instant::now();
     let (position_ms, duration_ms, min_seek_ms, max_seek_ms) = timeline(&session, playing, rate);
     let can_seek = controls.IsPlaybackPositionEnabled().unwrap_or(false)
         && min_seek_ms.zip(max_seek_ms).zip(duration_ms).is_some_and(|((min, max), duration)| min < max && max <= duration);
@@ -316,36 +379,67 @@ fn sample(session: Session, old: Option<&Entry>, stop: &AtomicBool) -> Option<En
         art_at,
         sample: Arc::new(MediaSample {
             revision, source, title, artist, album, playing,
+            playback_rate: rate,
+            measured_at,
             can_play: controls.IsPlayEnabled().unwrap_or(false),
             can_pause: controls.IsPauseEnabled().unwrap_or(false),
             can_previous: controls.IsPreviousEnabled().unwrap_or(false),
             can_next: controls.IsNextEnabled().unwrap_or(false),
-            can_seek, position_ms, duration_ms, min_seek_ms, max_seek_ms, artwork,
+            can_seek,
+            position_ms,
+            duration_ms,
+            min_seek_ms,
+            max_seek_ms,
+            artwork,
         }),
     })
 }
 
-fn execute(manager: &Manager, targets: &[MediaTarget], entries: &BTreeMap<u32, Entry>, request: &Request, stop: &AtomicBool) -> Result<(), &'static str> {
+fn execute(
+    manager: &Manager,
+    targets: &[MediaTarget],
+    entries: &BTreeMap<u32, Entry>,
+    request: &Request,
+    stop: &AtomicBool,
+) -> Result<(), &'static str> {
     if stop.load(Ordering::Acquire) || request.created.elapsed() > REQUEST_AGE {
         return Err("expired");
     }
-    let target = targets.iter().find(|target| target.id == request.id).ok_or("unavailable")?;
-    let entry = entries.get(&request.id).filter(|entry| entry.sample.revision == request.revision).ok_or("changed")?;
-    let session = Sessions::read(manager).and_then(|sessions| sessions.select(&target.source)).filter(|session| session == &entry.session).ok_or("changed")?;
-    let controls = session.GetPlaybackInfo().and_then(|info| info.Controls()).map_err(|_| "unavailable")?;
+    let target = targets
+        .iter()
+        .find(|target| target.id == request.id)
+        .ok_or("unavailable")?;
+    let entry = entries
+        .get(&request.id)
+        .filter(|entry| entry.sample.revision == request.revision)
+        .ok_or("changed")?;
+    let session = Sessions::read(manager)
+        .and_then(|sessions| sessions.select(&target.source))
+        .filter(|session| session == &entry.session)
+        .ok_or("changed")?;
+    let controls = session
+        .GetPlaybackInfo()
+        .and_then(|info| info.Controls())
+        .map_err(|_| "unavailable")?;
     if stop.load(Ordering::Acquire) || request.created.elapsed() > REQUEST_AGE {
         return Err("expired");
     }
     let result = match request.action {
         MediaAction::Play if controls.IsPlayEnabled().unwrap_or(false) => session.TryPlayAsync(),
         MediaAction::Pause if controls.IsPauseEnabled().unwrap_or(false) => session.TryPauseAsync(),
-        MediaAction::Previous if controls.IsPreviousEnabled().unwrap_or(false) => session.TrySkipPreviousAsync(),
-        MediaAction::Next if controls.IsNextEnabled().unwrap_or(false) => session.TrySkipNextAsync(),
+        MediaAction::Previous if controls.IsPreviousEnabled().unwrap_or(false) => {
+            session.TrySkipPreviousAsync()
+        }
+        MediaAction::Next if controls.IsNextEnabled().unwrap_or(false) => {
+            session.TrySkipNextAsync()
+        }
         MediaAction::Seek(ms) if controls.IsPlaybackPositionEnabled().unwrap_or(false) => {
             // A seek is track-relative, so recheck current metadata before
             // interpreting the position. Never silently seek a changed track.
-            let props = session.TryGetMediaPropertiesAsync()
-                .and_then(|operation| operation.join()).map_err(|_| "unavailable")?;
+            let props = session
+                .TryGetMediaPropertiesAsync()
+                .and_then(|operation| operation.join())
+                .map_err(|_| "unavailable")?;
             if clean(props.Title().unwrap_or_default().to_string()) != entry.sample.title
                 || clean(props.Artist().unwrap_or_default().to_string()) != entry.sample.artist
                 || clean(props.AlbumTitle().unwrap_or_default().to_string()) != entry.sample.album
@@ -356,7 +450,11 @@ fn execute(manager: &Manager, targets: &[MediaTarget], entries: &BTreeMap<u32, E
             }
             let timeline = session.GetTimelineProperties().map_err(|_| "unavailable")?;
             let start = timeline.StartTime().map_err(|_| "unavailable")?.Duration;
-            let position = i64::try_from(ms).ok().and_then(|ms| ms.checked_mul(10_000)).and_then(|ticks| start.checked_add(ticks)).ok_or("invalidPosition")?;
+            let position = i64::try_from(ms)
+                .ok()
+                .and_then(|ms| ms.checked_mul(10_000))
+                .and_then(|ticks| start.checked_add(ticks))
+                .ok_or("invalidPosition")?;
             let min = timeline.MinSeekTime().map_err(|_| "unavailable")?.Duration;
             let max = timeline.MaxSeekTime().map_err(|_| "unavailable")?.Duration;
             let end = timeline.EndTime().map_err(|_| "unavailable")?.Duration;
@@ -367,10 +465,21 @@ fn execute(manager: &Manager, targets: &[MediaTarget], entries: &BTreeMap<u32, E
         }
         _ => return Err("unsupported"),
     };
-    if result.and_then(|operation| operation.join()).unwrap_or(false) {
+    if result
+        .and_then(|operation| operation.join())
+        .unwrap_or(false)
+    {
         Ok(())
     } else {
         Err("rejected")
+    }
+}
+
+fn refresh_delay(fast_until: Option<Instant>, now: Instant) -> Duration {
+    if fast_until.is_some_and(|until| now < until) {
+        COMMAND_REFRESH
+    } else {
+        CADENCE
     }
 }
 
@@ -389,7 +498,10 @@ impl Drop for MediaReader {
 }
 
 impl MediaReader {
-    pub fn start(targets: Vec<MediaTarget>) -> Option<Self> {
+    pub fn start(
+        targets: Vec<MediaTarget>,
+        on_publish: impl Fn(Arc<MediaSnapshot>) + Send + 'static,
+    ) -> Option<Self> {
         if targets.is_empty() || COLLECTING.swap(true, Ordering::AcqRel) {
             return None;
         }
@@ -405,6 +517,7 @@ impl MediaReader {
             let mut manager = None;
             let mut retry_at = Instant::now();
             let mut entries = BTreeMap::<u32, Entry>::new();
+            let mut fast_until: Option<Instant> = None;
             while !cancelled.load(Ordering::Acquire) {
                 let started = Instant::now();
                 if manager.is_none() && started >= retry_at {
@@ -439,14 +552,24 @@ impl MediaReader {
                     }
                 }
                 entries = next;
+                let snapshot = Arc::new(snapshot);
                 if let Ok(mut output) = output.lock() {
-                    *output = Some((started, Arc::new(snapshot)));
+                    *output = Some((started, snapshot.clone()));
+                }
+                // The callback only schedules local presentation; no WinRT
+                // handles or provider calls cross the platform boundary.
+                if !cancelled.load(Ordering::Acquire) && started.elapsed() < MAX_AGE {
+                    on_publish(snapshot);
                 }
                 // At most one command before refreshing the snapshot, no
                 // unbounded queue or repeated key injection.
-                match receiver.recv_timeout(CADENCE) {
+                let wait = refresh_delay(fast_until, Instant::now());
+                match receiver.recv_timeout(wait) {
                     Ok(request) => {
                         let result = manager.as_ref().ok_or("unavailable").and_then(|manager| execute(manager, &targets, &entries, &request, &cancelled));
+                        if result.is_ok() {
+                            fast_until = Some(Instant::now() + COMMAND_REFRESH_WINDOW);
+                        }
                         let _ = request.reply.send(result);
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -463,13 +586,30 @@ impl MediaReader {
         (at.elapsed() < MAX_AGE).then(|| snapshot.clone())
     }
 
-    pub fn request(&self, id: u32, revision: u32, action: MediaAction) -> Result<mpsc::Receiver<Result<(), &'static str>>, &'static str> {
+    pub fn request(
+        &self,
+        id: u32,
+        revision: u32,
+        action: MediaAction,
+    ) -> Result<mpsc::Receiver<Result<(), &'static str>>, &'static str> {
         let current = self.latest().ok_or("unavailable")?;
-        if !current.samples.get(&id).is_some_and(|sample| sample.revision == revision) {
+        if !current
+            .samples
+            .get(&id)
+            .is_some_and(|sample| sample.revision == revision)
+        {
             return Err("changed");
         }
         let (reply, response) = mpsc::channel();
-        self.requests.try_send(Request { id, revision, action, created: Instant::now(), reply }).map_err(|_| "busy")?;
+        self.requests
+            .try_send(Request {
+                id,
+                revision,
+                action,
+                created: Instant::now(),
+                reply,
+            })
+            .map_err(|_| "busy")?;
         Ok(response)
     }
 }
@@ -477,6 +617,15 @@ impl MediaReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_refresh_is_bounded_and_returns_to_idle_cadence() {
+        let now = Instant::now();
+        assert_eq!(refresh_delay(None, now), CADENCE);
+        let until = now + COMMAND_REFRESH_WINDOW;
+        assert_eq!(refresh_delay(Some(until), now), COMMAND_REFRESH);
+        assert_eq!(refresh_delay(Some(until), until), CADENCE);
+    }
 
     #[test]
     fn source_and_timeline_bounds() {

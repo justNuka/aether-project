@@ -110,3 +110,20 @@ Commit `67bc2f1759e02ad14a3919b87069359c0427414d`; Windows 11 Home build 26200, 
 | GPU shared MiB | 41.095 | 41.762 | 41.883 |
 
 Seven attributable processes (six WebView2) throughout. Restore attempt 1401 ms, not full startup latency. GPU engine sum 0 in sampled descendant counters; DWM excluded. Host and mean CPU budgets met, mean aggregate below 100 MiB but P95/max exceed it. Private working set varies substantially while private bytes are comparatively stable; memory residency may vary, do not infer a leak or optimization from this run. Different machine, build, widget mix and cadence from desktop references: no direct A/B comparison. One run only; repeat on the same laptop with identical layout and power state before conclusions. Maintainer reported 13/14 targeted checks passed, automatic selection failed, and thermal-zone reading around 55°C in a separate test. No CPU package claim.
+
+## PR #23 ten-widget mixed laptop reference — 2026-11-30
+
+Commit `a3d34dc1f03f1ebe6998382899acd488ecb825c6`; Windows 11 Home build 26200, Intel Core i7-1355U, 12 available logical processors, 16,028 MiB RAM. Release, grouped closed, verified 10 widgets / 1 native surface, fingerprint `ef065d0036937302`. All eight kinds, passive media, playback active; exact duplicate types, layout geometry and refresh intervals not recorded. Diagnostics/GPU enabled; 60 s settle, requested 120 s at 1 s intervals, actual 120.706 s. 78 memory samples, zero missing-memory samples, 77 CPU intervals. Again fewer samples than requested, consistent with the earlier laptop observation; cause unconfirmed.
+
+| Metric | Mean | P95 | Max |
+| --- | ---: | ---: | ---: |
+| Host private WS MiB | 9.367 | 9.371 | 9.410 |
+| WebView private WS MiB | 116.564 | 118.484 | 118.746 |
+| Total private WS MiB | 125.932 | 127.855 | 128.117 |
+| Total private bytes MiB | 211.393 | 213.543 | 213.758 |
+| CPU % | 0.266 | 0.534 | 0.643 |
+| GPU engine sum % | 0.103 | 1 | 1 |
+| GPU dedicated MiB | 0 | 0 | 0 |
+| GPU shared MiB | 46.162 | 46.590 | 46.742 |
+
+Seven attributable processes (six WebView2) throughout. Restore attempt 1239 ms (not first paint). Native host and mean CPU targets met; total private WS exceeds 100 MiB by 25.932 MiB. Relative to PR #21 seven-widget laptop reference, total private WS mean +42.995 MiB, total private bytes mean +8.071 MiB, CPU mean +0.032 percentage points; the prior private WS was highly variable (P95 136.496 MiB), and widget counts/layout/build differ. These descriptive differences do not isolate media or artwork overhead. DWM excluded; GPU attribution limitations unchanged. No interactive surfaces measured. Repeat identical ten-widget layout on the same commit/machine/power state after responsiveness changes; preserve original budgets. For isolated media overhead use matched geometry, widget count and cadence and vary only media demand/artwork, recording no sensitive track metadata.
