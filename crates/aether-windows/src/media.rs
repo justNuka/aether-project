@@ -363,7 +363,10 @@ fn sample(session: Session, old: Option<&Entry>, stop: &AtomicBool) -> Option<En
     } else {
         (artwork(&properties), Instant::now())
     };
-    let revision = same_track.map_or_else(|| NEXT_REVISION.fetch_add(1, Ordering::Relaxed), |old| old.sample.revision);
+    let revision = same_track.map_or_else(
+        || NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
+        |old| old.sample.revision,
+    );
     let rate = playback
         .PlaybackRate()
         .and_then(|value| value.Value())
@@ -373,12 +376,20 @@ fn sample(session: Session, old: Option<&Entry>, stop: &AtomicBool) -> Option<En
     let measured_at = Instant::now();
     let (position_ms, duration_ms, min_seek_ms, max_seek_ms) = timeline(&session, playing, rate);
     let can_seek = controls.IsPlaybackPositionEnabled().unwrap_or(false)
-        && min_seek_ms.zip(max_seek_ms).zip(duration_ms).is_some_and(|((min, max), duration)| min < max && max <= duration);
+        && min_seek_ms
+            .zip(max_seek_ms)
+            .zip(duration_ms)
+            .is_some_and(|((min, max), duration)| min < max && max <= duration);
     Some(Entry {
         session,
         art_at,
         sample: Arc::new(MediaSample {
-            revision, source, title, artist, album, playing,
+            revision,
+            source,
+            title,
+            artist,
+            album,
+            playing,
             playback_rate: rate,
             measured_at,
             can_play: controls.IsPlayEnabled().unwrap_or(false),
@@ -511,73 +522,99 @@ impl MediaReader {
         let cancelled = stop.clone();
         let latest: Latest = Arc::new(Mutex::new(None));
         let output = latest.clone();
-        std::thread::Builder::new().name("aether-media".into()).spawn(move || {
-            let _guard = guard;
-            let Ok(_apartment) = Apartment::new() else { return };
-            let mut manager = None;
-            let mut retry_at = Instant::now();
-            let mut entries = BTreeMap::<u32, Entry>::new();
-            let mut fast_until: Option<Instant> = None;
-            while !cancelled.load(Ordering::Acquire) {
-                let started = Instant::now();
-                if manager.is_none() && started >= retry_at {
-                    manager = Manager::RequestAsync().and_then(|operation| operation.join()).ok();
-                    retry_at = started + Duration::from_secs(15);
-                }
-                let mut snapshot = MediaSnapshot::default();
-                let mut next = BTreeMap::<u32, Entry>::new();
-                if let Some(active) = &manager {
-                    if let Some(sessions) = Sessions::read(active) {
-                        snapshot.sources = sessions.choices();
-                        for target in &targets {
-                            if cancelled.load(Ordering::Acquire) { break; }
-                            let Some(session) = sessions.select(&target.source) else { continue };
-                            // Multiple widgets following the same exact session share
-                            // the same metadata and bounded artwork allocation.
-                            let shared = next.values().find(|entry: &&Entry| entry.session == session);
-                            let entry = if let Some(shared) = shared {
-                                Some(Entry { session, sample: shared.sample.clone(), art_at: shared.art_at })
-                            } else {
-                                let previous = entries.get(&target.id).or_else(|| entries.values().find(|entry| entry.session == session));
-                                sample(session, previous, &cancelled)
-                            };
-                            if let Some(entry) = entry {
-                                snapshot.samples.insert(target.id, entry.sample.clone());
-                                next.insert(target.id, entry);
+        std::thread::Builder::new()
+            .name("aether-media".into())
+            .spawn(move || {
+                let _guard = guard;
+                let Ok(_apartment) = Apartment::new() else {
+                    return;
+                };
+                let mut manager = None;
+                let mut retry_at = Instant::now();
+                let mut entries = BTreeMap::<u32, Entry>::new();
+                let mut fast_until: Option<Instant> = None;
+                while !cancelled.load(Ordering::Acquire) {
+                    let started = Instant::now();
+                    if manager.is_none() && started >= retry_at {
+                        manager = Manager::RequestAsync()
+                            .and_then(|operation| operation.join())
+                            .ok();
+                        retry_at = started + Duration::from_secs(15);
+                    }
+                    let mut snapshot = MediaSnapshot::default();
+                    let mut next = BTreeMap::<u32, Entry>::new();
+                    if let Some(active) = &manager {
+                        if let Some(sessions) = Sessions::read(active) {
+                            snapshot.sources = sessions.choices();
+                            for target in &targets {
+                                if cancelled.load(Ordering::Acquire) {
+                                    break;
+                                }
+                                let Some(session) = sessions.select(&target.source) else {
+                                    continue;
+                                };
+                                // Multiple widgets following the same exact session share
+                                // the same metadata and bounded artwork allocation.
+                                let shared = next
+                                    .values()
+                                    .find(|entry: &&Entry| entry.session == session);
+                                let entry = if let Some(shared) = shared {
+                                    Some(Entry {
+                                        session,
+                                        sample: shared.sample.clone(),
+                                        art_at: shared.art_at,
+                                    })
+                                } else {
+                                    let previous = entries.get(&target.id).or_else(|| {
+                                        entries.values().find(|entry| entry.session == session)
+                                    });
+                                    sample(session, previous, &cancelled)
+                                };
+                                if let Some(entry) = entry {
+                                    snapshot.samples.insert(target.id, entry.sample.clone());
+                                    next.insert(target.id, entry);
+                                }
                             }
+                        } else {
+                            manager = None;
+                            retry_at = Instant::now() + Duration::from_secs(15);
                         }
-                    } else {
-                        manager = None;
-                        retry_at = Instant::now() + Duration::from_secs(15);
+                    }
+                    entries = next;
+                    let snapshot = Arc::new(snapshot);
+                    if let Ok(mut output) = output.lock() {
+                        *output = Some((started, snapshot.clone()));
+                    }
+                    // The callback only schedules local presentation; no WinRT
+                    // handles or provider calls cross the platform boundary.
+                    if !cancelled.load(Ordering::Acquire) && started.elapsed() < MAX_AGE {
+                        on_publish(snapshot);
+                    }
+                    // At most one command before refreshing the snapshot, no
+                    // unbounded queue or repeated key injection.
+                    let wait = refresh_delay(fast_until, Instant::now());
+                    match receiver.recv_timeout(wait) {
+                        Ok(request) => {
+                            let result =
+                                manager.as_ref().ok_or("unavailable").and_then(|manager| {
+                                    execute(manager, &targets, &entries, &request, &cancelled)
+                                });
+                            if result.is_ok() {
+                                fast_until = Some(Instant::now() + COMMAND_REFRESH_WINDOW);
+                            }
+                            let _ = request.reply.send(result);
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 }
-                entries = next;
-                let snapshot = Arc::new(snapshot);
-                if let Ok(mut output) = output.lock() {
-                    *output = Some((started, snapshot.clone()));
-                }
-                // The callback only schedules local presentation; no WinRT
-                // handles or provider calls cross the platform boundary.
-                if !cancelled.load(Ordering::Acquire) && started.elapsed() < MAX_AGE {
-                    on_publish(snapshot);
-                }
-                // At most one command before refreshing the snapshot, no
-                // unbounded queue or repeated key injection.
-                let wait = refresh_delay(fast_until, Instant::now());
-                match receiver.recv_timeout(wait) {
-                    Ok(request) => {
-                        let result = manager.as_ref().ok_or("unavailable").and_then(|manager| execute(manager, &targets, &entries, &request, &cancelled));
-                        if result.is_ok() {
-                            fast_until = Some(Instant::now() + COMMAND_REFRESH_WINDOW);
-                        }
-                        let _ = request.reply.send(result);
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            }
-        }).ok()?;
-        Some(Self { requests, stop, latest })
+            })
+            .ok()?;
+        Some(Self {
+            requests,
+            stop,
+            latest,
+        })
     }
 
     pub fn latest(&self) -> Option<Arc<MediaSnapshot>> {

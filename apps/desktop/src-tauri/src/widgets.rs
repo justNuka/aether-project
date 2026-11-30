@@ -478,7 +478,11 @@ fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
 // Used by the periodic recovery watcher and immediate media publication.
 // Both callers serialize through WidgetGate; failed delivery can be retried
 // by the existing watcher without increasing its polling rate.
-fn deliver_media(running: &mut RunningWidget, media_snapshot: Option<&MediaSnapshot>, now: Instant) {
+fn deliver_media(
+    running: &mut RunningWidget,
+    media_snapshot: Option<&MediaSnapshot>,
+    now: Instant,
+) {
     let mut media_deliveries = BTreeMap::new();
     let mut changed_media = Vec::new();
     let mut sent_art = Vec::new();

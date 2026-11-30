@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mediaMaxAgeMs, projectMediaPosition } from "./media-timeline";
+import { mediaMaxAgeMs, mediaProgressPercent, projectMediaPosition } from "./media-timeline";
 
 describe("local media timeline", () => {
   it("interpolates between native updates and honors playback speed", () => {
@@ -16,5 +16,19 @@ describe("local media timeline", () => {
     expect(projectMediaPosition(0, 0, true, 1, 0)).toBeNull();
     expect(projectMediaPosition(1000, 4000, true, 1, mediaMaxAgeMs)).toBeNull();
     expect(projectMediaPosition(1000, 4000, true, 1, -1)).toBeNull();
+  });
+});
+
+describe("media progress track", () => {
+  it("uses the same percentage for passive and interactive presentation", () => {
+    expect(mediaProgressPercent(0, 1000)).toBe(0);
+    expect(mediaProgressPercent(250, 1000)).toBe(25);
+    expect(mediaProgressPercent(1500, 1000)).toBe(100);
+  });
+  it("keeps unavailable duration or position distinct from zero", () => {
+    expect(mediaProgressPercent(null, 1000)).toBeNull();
+    expect(mediaProgressPercent(0, null)).toBeNull();
+    expect(mediaProgressPercent(0, 0)).toBeNull();
+    expect(mediaProgressPercent(-1, 1000)).toBeNull();
   });
 });
