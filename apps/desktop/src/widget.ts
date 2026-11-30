@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { WidgetConfig } from "./lib/native";
+import { mediaMaxAgeMs, projectMediaPosition, validMediaTime } from "./lib/media-timeline";
 import "./widget.css";
 
 type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "storageView" | "storageDensity" | "storageVolume" | "mediaDensity" | "mediaControls" | "x" | "y" | "width" | "height">;
@@ -58,6 +59,8 @@ interface MediaSample {
   artist: string;
   album: string;
   playing: boolean;
+  playbackRate: number;
+  sampleAgeMs: number;
   canPlay: boolean;
   canPause: boolean;
   canPrevious: boolean;
@@ -89,6 +92,23 @@ const mediaReceivers = new Map<number, (sample: MediaSample | null) => void>();
 window.__AETHER_MEDIA__ = (delivery) => {
   for (const [id, sample] of Object.entries(delivery)) mediaReceivers.get(Number(id))?.(sample);
 };
+
+// One local presentation timer per surface, only while a media timeline
+// needs to advance. No extra native queries or IPC from these ticks.
+const mediaTicks = new Map<number, () => void>();
+let mediaTimer: number | undefined;
+function setMediaTick(id: number, tick?: () => void) {
+  if (tick) mediaTicks.set(id, tick);
+  else mediaTicks.delete(id);
+  if (mediaTicks.size && mediaTimer === undefined) {
+    mediaTimer = window.setInterval(() => {
+      for (const update of mediaTicks.values()) update();
+    }, 250);
+  } else if (!mediaTicks.size && mediaTimer !== undefined) {
+    window.clearInterval(mediaTimer);
+    mediaTimer = undefined;
+  }
+}
 
 type ClockUpdate = (now: Date) => void;
 const clocks = new Map<number, ClockUpdate[]>();
@@ -224,13 +244,16 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
   progress.setAttribute("aria-label", fr ? "Progression" : "Progress");
 
   let current: MediaSample | null = null;
+  let receivedAt = 0;
+  let seekPreview: { revision: number; position: number; until: number } | null = null;
+  let previewTimer: number | undefined;
+  let pendingAction: MediaAction | null = null;
   let busy = false;
   let scrubbing = false;
   let scrubRevision: number | null = null;
   let staleTimer: number | undefined;
   let artwork: string | null = null;
-  const validTime = (ms: number | null | undefined): ms is number =>
-    typeof ms === "number" && Number.isSafeInteger(ms) && ms >= 0;
+  const validTime = validMediaTime;
   const formatTime = (ms: number | null | undefined) => {
     if (!validTime(ms)) return "—";
     const seconds = Math.floor(ms / 1000);
@@ -263,57 +286,99 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
     previous.disabled = !interactive || busy || !data?.canPrevious;
     next.disabled = !interactive || busy || !data?.canNext;
     play.disabled = !interactive || busy || !data || !(data.playing ? data.canPause : data.canPlay);
-    setText(play, data?.playing ? "❚❚" : "▶");
+    setText(play, busy && (pendingAction === "play" || pendingAction === "pause") ? "…" : data?.playing ? "❚❚" : "▶");
     play.setAttribute("aria-label", data?.playing ? "Pause" : (fr ? "Lecture" : "Play"));
+    renderTimeline();
+  };
+
+  const estimatedPosition = () => current
+    ? projectMediaPosition(
+        current.positionMs, current.durationMs, current.playing, current.playbackRate,
+        current.sampleAgeMs + Math.max(0, performance.now() - receivedAt),
+      )
+    : null;
+
+  const renderTimeline = () => {
+    const data = current;
     const length = data?.durationMs;
-    const elapsed = data?.positionMs;
-    const hasTimeline = validTime(length) && length > 0 && validTime(elapsed);
+    const estimate = estimatedPosition();
+    const hasTimeline = validTime(length) && length > 0 && estimate !== null;
     const min = data?.minSeekMs;
     const max = data?.maxSeekMs;
     const canSeek = interactive && !!data?.canSeek && hasTimeline && validTime(min) && validTime(max) && min < max && max <= length;
+    if (seekPreview && (seekPreview.revision !== data?.revision || performance.now() >= seekPreview.until)) seekPreview = null;
+    const dragging = scrubbing && scrubRevision === data?.revision;
+    const preview = dragging ? Number(seek.value) : seekPreview?.position;
+    const elapsed = estimate === null ? null : validTime(preview) ? preview : Math.floor(estimate);
     progress.hidden = !hasTimeline || canSeek;
     seek.hidden = !canSeek;
     seek.disabled = busy || !canSeek;
-    if (hasTimeline) {
+    if (hasTimeline && elapsed !== null) {
       progress.max = length;
       progress.value = Math.min(elapsed, length);
     }
-    if (canSeek && !scrubbing) {
+    if (canSeek && !scrubbing && elapsed !== null) {
       seek.min = String(min);
       seek.max = String(max);
       seek.value = String(Math.max(min, Math.min(max, elapsed)));
     }
     setText(position, formatTime(elapsed));
     setText(duration, formatTime(length));
+    // Stop ticking if paused, absent, stale, or at the end. New snapshots
+    // restart the timer when playback actually resumes.
+    setMediaTick(config.id, data?.playing && hasTimeline && estimate < length ? renderTimeline : undefined);
   };
 
   const update = (data: MediaSample | null) => {
     window.clearTimeout(staleTimer);
     if (!data || current?.revision !== data.revision) {
+      seekPreview = null;
+      window.clearTimeout(previewTimer);
       // Keep the original drag revision until release; a track change
       // must not turn an old seek gesture into a command for a new track.
       showArtwork(null);
       setText(error, "");
     }
     current = data;
+    receivedAt = performance.now();
+    // A close observed value confirms the pending seek; otherwise keep
+    // the local preview briefly, then return to the authoritative value.
+    if (seekPreview && data && data.revision === seekPreview.revision && validTime(data.positionMs)
+        && Math.abs(data.positionMs - seekPreview.position) <= 1500) {
+      seekPreview = null;
+      window.clearTimeout(previewTimer);
+    }
     if (data && data.artwork !== undefined) showArtwork(data.artwork);
     render();
-    if (data) staleTimer = window.setTimeout(() => update(null), 9000);
+    if (data) staleTimer = window.setTimeout(() => update(null), Math.max(0, mediaMaxAgeMs - data.sampleAgeMs));
   };
 
   const send = async (action: MediaAction, positionMs: number | null = null, revision = current?.revision) => {
     if (!interactive || busy || revision === undefined || current?.revision !== revision) return;
     busy = true;
-    setText(error, "");
+    pendingAction = action;
+    if (action === "seek" && validTime(positionMs)) {
+      seekPreview = { revision, position: positionMs, until: performance.now() + 5000 };
+    }
+    setText(error, fr ? "Commande en cours…" : "Command pending…");
     render();
     try {
       await invoke("control_media", { action, revision, positionMs });
+      setText(error, "");
+      if (seekPreview?.revision === revision) {
+        seekPreview.until = performance.now() + 1500;
+        window.clearTimeout(previewTimer);
+        previewTimer = window.setTimeout(() => { seekPreview = null; renderTimeline(); }, 1500);
+      }
     } catch (reason) {
+      seekPreview = null;
+      window.clearTimeout(previewTimer);
       setText(error, String(reason) === "unknownResult"
         ? (fr ? "Résultat inconnu" : "Result unknown")
         : (fr ? "Commande indisponible ou refusée" : "Command unavailable or rejected"));
     } finally {
       busy = false;
+      pendingAction = null;
       render();
     }
   };
@@ -325,6 +390,9 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
     seek.addEventListener("pointerdown", () => {
       scrubbing = true;
       scrubRevision = current?.revision ?? null;
+    });
+    seek.addEventListener("input", () => {
+      if (scrubbing && scrubRevision === current?.revision) setText(position, formatTime(Number(seek.value)));
     });
     seek.addEventListener("pointercancel", () => {
       scrubbing = false;
@@ -353,6 +421,8 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
   update(null);
   window.addEventListener("pagehide", () => {
     window.clearTimeout(staleTimer);
+    window.clearTimeout(previewTimer);
+    setMediaTick(config.id);
     mediaReceivers.delete(config.id);
     current = null;
     showArtwork(null);

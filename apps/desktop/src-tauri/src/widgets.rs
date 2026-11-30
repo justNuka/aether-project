@@ -478,11 +478,7 @@ fn snapshot(state: &WidgetState, monitors: Vec<MonitorInfo>) -> WidgetSnapshot {
 // Used by the periodic recovery watcher and immediate media publication.
 // Both callers serialize through WidgetGate; failed delivery can be retried
 // by the existing watcher without increasing its polling rate.
-fn deliver_media(
-    running: &mut RunningWidget,
-    media_snapshot: Option<&MediaSnapshot>,
-    now: Instant,
-) {
+fn deliver_media(running: &mut RunningWidget, media_snapshot: Option<&MediaSnapshot>, now: Instant) {
     let mut media_deliveries = BTreeMap::new();
     let mut changed_media = Vec::new();
     let mut sent_art = Vec::new();
@@ -504,11 +500,12 @@ fn deliver_media(
             continue;
         }
         let payload = if let Some(current) = &current {
-            let same_art = running.last_media_art.get(&config.id).is_some_and(|at| now.duration_since(*at) < Duration::from_secs(30)) && previous
-                .and_then(Option::as_ref)
-                .is_some_and(|old| {
-                    old.revision == current.revision
-                        && old.artwork == current.artwork
+            let same_art = running
+                .last_media_art
+                .get(&config.id)
+                .is_some_and(|at| now.duration_since(*at) < Duration::from_secs(30))
+                && previous.and_then(Option::as_ref).is_some_and(|old| {
+                    old.revision == current.revision && old.artwork == current.artwork
                 });
             let mut data = (**current).clone();
             if same_art {
@@ -517,14 +514,14 @@ fn deliver_media(
                 sent_art.push(config.id);
             }
             let mut payload = serde_json::to_value(data).unwrap_or_default();
-        if let Some(object) = payload.as_object_mut() {
-            object.insert(
-                "sampleAgeMs".into(),
-                serde_json::json!(current.measured_at.elapsed().as_millis() as u64),
-            );
-        }
-            if same_art && let Some(object) = payload.as_object_mut() {
-                object.remove("artwork");
+            if let Some(object) = payload.as_object_mut() {
+                object.insert(
+                    "sampleAgeMs".into(),
+                    serde_json::json!(current.measured_at.elapsed().as_millis() as u64),
+                );
+                if same_art {
+                    object.remove("artwork");
+                }
             }
             payload
         } else {
@@ -546,21 +543,27 @@ fn deliver_media(
             }
         }
     }
-
 }
 
-fn publish_media(app: &AppHandle, generation: u64, snapshot: &MediaSnapshot) {
+fn publish_media(app: &AppHandle, generation: u64, snapshot: &Arc<MediaSnapshot>) {
     let gate = app.state::<WidgetGate>();
     let Ok(mut state) = gate.0.try_lock() else {
         return;
     };
-    if state.generation != generation || desktop::is_shutting_down() {
+    if state.generation != generation
+        || desktop::is_shutting_down()
+        || !state
+            .media
+            .as_ref()
+            .and_then(MediaReader::latest)
+            .is_some_and(|current| Arc::ptr_eq(&current, snapshot))
+    {
         return;
     }
     let state = &mut *state;
     for (id, running) in &mut state.running {
         if !state.errors.contains_key(id) {
-            deliver_media(running, Some(snapshot), Instant::now());
+            deliver_media(running, Some(snapshot.as_ref()), Instant::now());
         }
     }
 }
