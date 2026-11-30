@@ -18,6 +18,23 @@
             <div class="metric-ring" hidden></div>
             <div class="metric-bar" hidden><div class="metric-fill"></div></div>
             <div class="metric-detail"></div>
+            <div class="storage-combined" hidden>
+              <section class="storage-section">
+                <div class="storage-heading storage-capacity-title"></div>
+                <div class="storage-number storage-capacity-value">—</div>
+                <div class="storage-track"><div class="storage-capacity-fill"></div></div>
+                <div class="storage-detail storage-free"></div>
+                <div class="storage-detail storage-total"></div>
+              </section>
+              <section class="storage-section">
+                <div class="storage-heading storage-activity-title"></div>
+                <div class="storage-number storage-activity-value">—</div>
+                <div class="storage-track storage-activity-track"><div class="storage-activity-fill"></div></div>
+                <svg class="storage-activity-graph" viewBox="0 0 100 30" preserveAspectRatio="none" hidden><polyline class="storage-activity-line" fill="none" vector-effect="non-scaling-stroke" /></svg>
+                <div class="storage-activity-ring" hidden></div>
+                <div class="storage-detail storage-rates"></div>
+              </section>
+            </div>
           </div>
         </div>
         <div class="edit-layer" hidden><button class="move-handle" type="button"></button><button class="resize-handle" type="button" aria-label="Resize">↘</button><span class="edit-error" role="alert"></span></div>

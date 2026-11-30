@@ -52,3 +52,21 @@ body { font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
 .metric-detail[data-gpu="true"] { white-space: pre-line; font-size: clamp(8px, min(3.4cqw, 9cqh), 21px); overflow-wrap: anywhere; }
 
 .metric-line-secondary { stroke-dasharray: 3 2; opacity: .72; }
+
+/* Combined storage uses independent capacity and activity indicators. */
+.metric[data-combined="true"] { gap: 2cqh; justify-content: flex-start; }
+.metric[data-combined="true"] .metric-label { font-size: clamp(9px, min(4.5cqw, 12cqh), 26px); }
+.storage-combined { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4cqw; flex: 1; min-height: 0; align-items: start; }
+.storage-section { display: flex; flex-direction: column; min-width: 0; gap: 1.8cqh; }
+.storage-section + .storage-section { border-left: 1px solid #ffffff20; padding-left: 3cqw; }
+.storage-heading { color: var(--sub); font-size: clamp(8px, min(3.4cqw, 9.5cqh), 22px); font-weight: 600; }
+.storage-number { font-size: clamp(12px, min(8cqw, 23cqh), 58px); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
+.storage-detail { font-size: clamp(8px, min(3.1cqw, 8.5cqh), 20px); color: var(--sub); white-space: pre-line; overflow-wrap: anywhere; }
+.storage-track { height: max(3px, 3.2cqh); background: #ffffff20; border-radius: 999px; overflow: hidden; }
+.storage-track > div { background: var(--sub); width: 0; height: 100%; border-radius: inherit; }
+.storage-activity-graph { width: 100%; height: 21cqh; stroke: var(--sub); stroke-width: 1.5px; }
+.storage-activity-ring { --level: 0%; width: min(17cqw, 26cqh); aspect-ratio: 1; border-radius: 50%; background: conic-gradient(var(--sub) var(--level), #ffffff20 0); mask: radial-gradient(transparent 58%, black 60%); }
+.storage-combined[data-density="compact"] .storage-total { display: none; }
+.metric[data-storage-compact="true"] { gap: 1cqh; }
+.metric[data-storage-compact="true"] .metric-value { font-size: clamp(12px, min(10cqw, 23cqh), 70px); }
+.metric[data-storage-compact="true"] .metric-graph { height: 15cqh; }

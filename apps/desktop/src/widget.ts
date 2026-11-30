@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { WidgetConfig } from "./lib/native";
 import "./widget.css";
 
-type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "storageView" | "storageVolume" | "x" | "y" | "width" | "height">;
+type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "storageView" | "storageDensity" | "storageVolume" | "x" | "y" | "width" | "height">;
 
 interface Surface {
   width: number;
@@ -29,6 +29,7 @@ interface NetworkSample {
   upload: number | null;
   utilization: number | null;
   connected: boolean;
+  sourceRevision: number | null;
 }
 
 interface StorageSample {
@@ -80,6 +81,85 @@ function startClocks() {
 
 function setText(node: HTMLElement, text: string) {
   if (node.textContent !== text) node.textContent = text;
+}
+
+function mountCombinedStorage(panel: HTMLElement, config: RenderMember) {
+  const capacityTitle = panel.querySelector<HTMLElement>(".storage-capacity-title");
+  const capacityValue = panel.querySelector<HTMLElement>(".storage-capacity-value");
+  const capacityFill = panel.querySelector<HTMLElement>(".storage-capacity-fill");
+  const free = panel.querySelector<HTMLElement>(".storage-free");
+  const total = panel.querySelector<HTMLElement>(".storage-total");
+  const activityTitle = panel.querySelector<HTMLElement>(".storage-activity-title");
+  const activityValue = panel.querySelector<HTMLElement>(".storage-activity-value");
+  const activityTrack = panel.querySelector<HTMLElement>(".storage-activity-track");
+  const activityFill = panel.querySelector<HTMLElement>(".storage-activity-fill");
+  const graph = panel.querySelector<SVGSVGElement>(".storage-activity-graph");
+  const line = panel.querySelector<SVGPolylineElement>(".storage-activity-line");
+  const ring = panel.querySelector<HTMLElement>(".storage-activity-ring");
+  const rates = panel.querySelector<HTMLElement>(".storage-rates");
+  if (!capacityTitle || !capacityValue || !capacityFill || !free || !total || !activityTitle || !activityValue || !activityTrack || !activityFill || !graph || !line || !ring || !rates) return null;
+  const fr = config.locale === "fr";
+  const compact = config.storageDensity === "compact";
+  const style = compact ? "bar" : config.metricStyle;
+  panel.dataset.density = compact ? "compact" : "expanded";
+  panel.hidden = false;
+  setText(capacityTitle, fr ? "Espace utilisé" : "Space used");
+  setText(activityTitle, fr ? "Activité" : "Activity");
+  const fmt = new Intl.NumberFormat(config.locale, { maximumFractionDigits: 1 });
+  const gib = (n: number) => `${fmt.format(n / 1024 ** 3)} ${fr ? "Gio" : "GiB"}`;
+  const known = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  const rate = (n: number | null | undefined) => {
+    if (!known(n)) return "—";
+    if (n >= 1024 ** 3) return `${fmt.format(n / 1024 ** 3)} ${fr ? "Gio" : "GiB"}/s`;
+    if (n >= 1024 ** 2) return `${fmt.format(n / 1024 ** 2)} ${fr ? "Mio" : "MiB"}/s`;
+    if (n >= 1024) return `${fmt.format(n / 1024)} ${fr ? "Kio" : "KiB"}/s`;
+    return `${fmt.format(n)} ${fr ? "o" : "B"}/s`;
+  };
+  const percent = (n: number) => `${fmt.format(n)}%`;
+  const setFill = (element: HTMLElement, n: number | null) => {
+    element.hidden = n === null;
+    if (n !== null) {
+      const width = `${n}%`;
+      if (element.style.width !== width) element.style.width = width;
+    }
+  };
+  const history: number[] = [];
+  return (data: StorageSample | null | undefined) => {
+    const hasCapacity = !!data && known(data.total) && data.total > 0 && known(data.free);
+    if (data && hasCapacity && data.total !== null && data.free !== null) {
+      const available = Math.min(data.free, data.total);
+      const used = data.total - available;
+      const level = used * 100 / data.total;
+      setText(capacityValue, percent(level));
+      setText(free, `${gib(available)} ${fr ? "libres" : "free"}`);
+      setText(total, `${gib(used)} / ${gib(data.total)}`);
+      setFill(capacityFill, level);
+    } else {
+      setText(capacityValue, "—");
+      setText(free, fr ? "Indisponible" : "Unavailable");
+      setText(total, "—");
+      setFill(capacityFill, null);
+    }
+    const activity = known(data?.activity) ? Math.min(100, data.activity) : null;
+    setText(activityValue, activity === null ? "—" : percent(activity));
+    activityTrack.hidden = style !== "bar";
+    graph.toggleAttribute("hidden", style !== "graph" || activity === null);
+    ring.hidden = style !== "ring" || activity === null;
+    if (style === "bar") {
+      setFill(activityFill, activity);
+    } else if (activity === null) {
+      history.length = 0;
+      line.removeAttribute("points");
+    } else if (style === "graph") {
+      history.push(activity);
+      if (history.length > 60) history.shift();
+      line.setAttribute("points", history.map((p, i) => `${100 * i / Math.max(1, history.length - 1)},${29 - p * 0.28}`).join(" "));
+    } else {
+      const level = `${activity}%`;
+      if (ring.style.getPropertyValue("--level") !== level) ring.style.setProperty("--level", level);
+    }
+    setText(rates, `${fr ? "L" : "R"} ${rate(data?.read)}\n${fr ? "É" : "W"} ${rate(data?.write)}`);
+  };
 }
 
 function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
@@ -136,20 +216,35 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       const isNetwork = config.kind === "network";
       const isStorage = config.kind === "storage";
       const storageActivity = config.storageView === "activity";
+      const storageCombined = isStorage && config.storageView === "combined";
       const secondLine = tile.querySelector<SVGPolylineElement>(".metric-line-secondary");
       const thermalZone = config.temperatureSource === "thermalZone";
       label.textContent = isTemperature
         ? thermalZone ? (fr ? "Zone thermique" : "Thermal zone") : (fr ? "Température GPU" : "GPU temperature")
         : config.kind === "gpu" ? (fr ? "GPU · moteur max." : "GPU · busiest engine")
         : isNetwork ? (fr ? "Réseau" : "Network")
-        : isStorage ? `${config.storageVolume ?? "C:"} · ${storageActivity ? (fr ? "Activité" : "Activity") : (fr ? "Espace utilisé" : "Space used")}`
+        : isStorage ? `${config.storageVolume ?? "C:"} · ${storageCombined ? (fr ? "Stockage" : "Storage") : storageActivity ? (fr ? "Activité" : "Activity") : (fr ? "Espace utilisé" : "Space used")}`
         : config.kind.toUpperCase();
       if (config.kind === "gpu" || isNetwork || isStorage) detail.dataset.gpu = "true";
       if (secondLine) secondLine.style.display = isNetwork && config.metricStyle === "graph" ? "" : "none";
       graph.toggleAttribute("hidden", config.metricStyle !== "graph");
       ring.hidden = config.metricStyle !== "ring";
       bar.hidden = config.metricStyle !== "bar";
+      const combinedPanel = tile.querySelector<HTMLElement>(".storage-combined");
+      const combinedUpdate = storageCombined && combinedPanel ? mountCombinedStorage(combinedPanel, config) : null;
+      if (combinedUpdate) {
+        metric.dataset.combined = "true";
+        value.hidden = true;
+        detail.hidden = true;
+        graph.toggleAttribute("hidden", true);
+        ring.hidden = true;
+        bar.hidden = true;
+        combinedUpdate(null);
+      } else if (isStorage && config.storageDensity === "compact") {
+        metric.dataset.storageCompact = "true";
+      }
       const history: number[] = [];
+      let networkRevision: number | null | undefined;
       const traffic: [number, number][] = [];
       const fmt = new Intl.NumberFormat(config.locale, { maximumFractionDigits: 1 });
       const gib = (bytes: number) => fmt.format(bytes / (1024 ** 3));
@@ -158,6 +253,7 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       detail.textContent = initial;
       let staleTimer: number | undefined;
       const markUnavailable = () => {
+        combinedUpdate?.(null);
         setText(value, "—");
         setText(detail, unavailable);
         traffic.length = 0;
@@ -211,6 +307,12 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
             if (data && !data.connected) setText(detail, fr ? "Interface déconnectée" : "Interface disconnected");
             return;
           }
+          if (networkRevision !== data.sourceRevision) {
+            traffic.length = 0;
+            line.removeAttribute("points");
+            secondLine?.removeAttribute("points");
+            networkRevision = data.sourceRevision;
+          }
           if (!known(data.download) || !known(data.upload)) {
             markUnavailable();
             return;
@@ -238,6 +340,10 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
         }
         if (isStorage) {
           const data = io?.storage;
+          if (combinedUpdate) {
+            combinedUpdate(data);
+            return;
+          }
           if (!data || !known(data.total) || data.total <= 0 || !known(data.free)) {
             markUnavailable();
             return;
