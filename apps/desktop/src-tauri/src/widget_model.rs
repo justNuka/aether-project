@@ -652,7 +652,10 @@ mod tests {
         };
         assert!(layout.validate().is_ok());
         let json = serde_json::to_vec(&layout).unwrap();
-        assert_eq!(serde_json::from_slice::<WidgetLayout>(&json).unwrap(), layout);
+        assert_eq!(
+            serde_json::from_slice::<WidgetLayout>(&json).unwrap(),
+            layout
+        );
         layout.widgets[1].storage_volume = Some("C:/Windows".into());
         assert!(layout.validate().is_err());
         layout.widgets[1].storage_volume = None;

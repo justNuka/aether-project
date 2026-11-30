@@ -94,3 +94,19 @@ Commit `467a25a6264f1dabd78847fc4a2a21d2720c3857`; Windows 11 build 26300, Ryzen
 | Attributed GPU shared MiB | 5.723 | 5.723 | 5.723 |
 
 Restore attempt 333 ms, not first visible paint. GPU engine sum 0 in sampled descendant counters; DWM excluded. Host and mean CPU targets met, aggregate target exceeded by 2.913 MiB on average. PR #17's six-widget reference is 89.892 MiB, but different build and fingerprint; the 13.021 MiB difference is descriptive, not isolated collector overhead. Thermal zones unavailable on the tested configuration; 11 functional checks passed, one N/A supported by Windows CIM diagnostics (see ADR 0014). Preserve original budgets. Subsequent I/O benchmarks should include JSON alone (console needed for failures/warnings), note exact kinds, selections and refresh without raw private interface identifiers, and compare matched scenarios on the same commit.
+
+## PR #21 mixed-widget laptop reference — 2026-11-30
+
+Commit `67bc2f1759e02ad14a3919b87069359c0427414d`; Windows 11 Home build 26200, Intel Core i7-1355U, 12 available logical processors, 16,028 MiB RAM. Release, grouped closed, verified 7 widgets / 1 native surface, layout fingerprint `10560140623dcb79`. Widget mix: clock, CPU, RAM, GPU, GPU temperature, network, storage. Diagnostics and GPU enabled; settle 60 s, requested 120 s at 1 s intervals, actual 120.790 s. 78 memory samples, zero missing-memory samples, 77 CPU intervals. Sampling delivered fewer observations than the requested cadence (mean spacing about 1.57 s); likely collection/scheduling overhead, cause not established. Percentiles are based on these observations, not a uniform 1 s time series.
+
+| Metric | Mean | P95 | Max |
+| --- | ---: | ---: | ---: |
+| Host private WS MiB | 8.582 | 15.812 | 15.812 |
+| WebView private WS MiB | 74.354 | 120.684 | 120.883 |
+| Total private WS MiB | 82.937 | 136.496 | 136.695 |
+| Total private bytes MiB | 203.322 | 205.098 | 205.527 |
+| CPU % | 0.234 | 0.547 | 0.636 |
+| GPU dedicated MiB | 0 | 0 | 0 |
+| GPU shared MiB | 41.095 | 41.762 | 41.883 |
+
+Seven attributable processes (six WebView2) throughout. Restore attempt 1401 ms, not full startup latency. GPU engine sum 0 in sampled descendant counters; DWM excluded. Host and mean CPU budgets met, mean aggregate below 100 MiB but P95/max exceed it. Private working set varies substantially while private bytes are comparatively stable; memory residency may vary, do not infer a leak or optimization from this run. Different machine, build, widget mix and cadence from desktop references: no direct A/B comparison. One run only; repeat on the same laptop with identical layout and power state before conclusions. Maintainer reported 13/14 targeted checks passed, automatic selection failed, and thermal-zone reading around 55°C in a separate test. No CPU package claim.

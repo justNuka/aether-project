@@ -30,3 +30,7 @@ Compare GPU usage and dedicated/shared memory with Task Manager, accounting for 
 ## Acceptance — 2026-11-29
 
 Maintainer reported 11/12 functional checks passed after PR #20 compilation fix. GPU utilization matched Task Manager in the reported test, dedicated/shared memory, memory clock and GPU temperature worked; styles, refresh, presets, Win+D/editing, persistence and disable passed. Windows thermal zones displayed unavailable. Follow-up WMI ACPI query returned WBEM_E_NOT_SUPPORTED (0x8004100c); formatted and raw ThermalZoneInformation CIM classes existed but both returned zero instances. This supports marking thermal zones N/A on this machine (not proof that PDH works on a machine with actual thermal-zone readings). No CPU package sensor support claimed. Verified six-widget hardware benchmark documented in docs/performance.md.
+
+## Second hardware configuration — 2026-11-30
+
+Maintainer reports Windows thermal-zone widget displayed approximately 55°C on the work laptop (Intel Core i7-1355U, Windows 11 build 26200). This is a successful observation of thermal-zone rendering on a second machine, not a validated CPU package temperature or independently calibrated reading. The Ryzen desktop remains N/A for this source. No provider change is needed based on these observations.

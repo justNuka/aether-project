@@ -17,3 +17,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0013 — Widget names and edge layout presets](0013-widget-names-and-edge-presets.md)
 - [0014 — GPU and thermal telemetry](0014-gpu-thermal-telemetry.md)
 - [0015 — Network and fixed-volume telemetry](0015-network-storage-telemetry.md)
+- [0016 — Routing-aware network selection and combined storage](0016-network-auto-and-combined-storage.md)

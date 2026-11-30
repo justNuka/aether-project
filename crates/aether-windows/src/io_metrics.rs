@@ -101,7 +101,11 @@ fn interfaces() -> Option<Vec<Interface>> {
             .position(|unit| *unit == 0)
             .unwrap_or(row.Alias.len());
         let label = String::from_utf16_lossy(&row.Alias[..end]);
-        let label: String = label.chars().filter(|ch| !ch.is_control()).take(128).collect();
+        let label: String = label
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(128)
+            .collect();
         result.push(Interface {
             choice: InterfaceChoice {
                 id,
@@ -189,7 +193,8 @@ fn route_indices() -> [Option<u32>; 2] {
     };
     index = 0;
     // SAFETY: initialized IPv6 sockaddr and writable index.
-    let status = unsafe { GetBestInterfaceEx((&address as *const SOCKADDR_IN6).cast(), &mut index) };
+    let status =
+        unsafe { GetBestInterfaceEx((&address as *const SOCKADDR_IN6).cast(), &mut index) };
     let ipv6 = (status == 0 && index != 0).then_some(index);
     [ipv4, ipv6]
 }
@@ -291,17 +296,13 @@ impl NetworkReader {
         let readings: BTreeMap<_, _> = rows
             .iter()
             .map(|row| {
-                let sample = self
-                    .previous
-                    .get(&row.choice.id)
-                    .zip(elapsed)
-                    .map_or(
-                        NetworkSample {
-                            connected: row.choice.connected,
-                            ..NetworkSample::default()
-                        },
-                        |(old, elapsed)| network_delta(old, row, elapsed),
-                    );
+                let sample = self.previous.get(&row.choice.id).zip(elapsed).map_or(
+                    NetworkSample {
+                        connected: row.choice.connected,
+                        ..NetworkSample::default()
+                    },
+                    |(old, elapsed)| network_delta(old, row, elapsed),
+                );
                 (row.choice.id.clone(), sample)
             })
             .collect();
@@ -352,7 +353,8 @@ fn capacity(volume: &str) -> Option<(u64, u64)> {
     let mut free = 0;
     // SAFETY: local fixed volume root and writable u64 output pointers.
     // Use caller-available free bytes with caller-visible total (quota aware).
-    if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) } == 0
+    if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) }
+        == 0
         || total == 0
     {
         return None;
@@ -556,12 +558,24 @@ mod tests {
             adapter(2, WIFI, true, 100_000_000),
             adapter(3, 131, true, 1_000_000),
         ];
-        assert_eq!(select_automatic(&rows, [Some(2), Some(1)]).unwrap().index, 2);
-        assert_eq!(select_automatic(&rows, [None, Some(3)]).unwrap().index, 3);
+        assert_eq!(
+            select_automatic(&rows, [Some(2), Some(1)]).unwrap().index,
+            2
+        );
+        assert_eq!(
+            select_automatic(&rows, [None, Some(3)]).unwrap().index,
+            3
+        );
         assert!(select_automatic(&rows, [None, None]).is_none());
         rows[1].choice.connected = false;
-        assert_eq!(select_automatic(&rows, [Some(2), Some(3)]).unwrap().index, 3);
-        assert_eq!(select_automatic(&rows, [Some(2), None]).unwrap().index, 1);
+        assert_eq!(
+            select_automatic(&rows, [Some(2), Some(3)]).unwrap().index,
+            3
+        );
+        assert_eq!(
+            select_automatic(&rows, [Some(2), None]).unwrap().index,
+            1
+        );
     }
 
     #[test]
