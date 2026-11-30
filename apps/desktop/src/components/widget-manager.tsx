@@ -3,10 +3,10 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { messages } from "@/lib/i18n";
 import {
-  getWidgets, saveWidgets, editWidgets, getIoSources, type IoSources, widgetColors, widgetKinds, metricStyles, temperatureSources,
+  getWidgets, saveWidgets, editWidgets, getIoSources, type IoSources, getMediaSources, type MediaSources, widgetColors, widgetKinds, metricStyles, temperatureSources,
   type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetKind, type WidgetLayout, type WidgetSnapshot,
 } from "@/lib/native";
-import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, storageSizePreset, type LayoutPreset } from "@/lib/widget-layout";
+import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, storageSizePreset, mediaSizePreset, type LayoutPreset } from "@/lib/widget-layout";
 
 interface Props {
   locale: "en" | "fr";
@@ -100,7 +100,7 @@ function LayoutEditor({ widgets, monitors, selected, t, onSelect, onChange }: {
                     const label = widgetLabel(widget, t[widget.kind]);
                     const sample = widget.kind === "clock"
                       ? (widget.hour24 ? "23:42" : "11:42") + (widget.seconds ? ":08" : "") + (!widget.hour24 ? " PM" : "")
-                      : widget.kind === "temperature" ? "52 °C" : widget.kind === "network" ? "12 MiB/s" : widget.kind === "storage" ? "58%" : widget.kind === "cpu" ? "24%" : widget.kind === "gpu" ? "36%" : "41%";
+                      : widget.kind === "media" ? "♪" : widget.kind === "temperature" ? "52 °C" : widget.kind === "network" ? "12 MiB/s" : widget.kind === "storage" ? "58%" : widget.kind === "cpu" ? "24%" : widget.kind === "gpu" ? "36%" : "41%";
                     return (
                       <div key={widget.id} data-widget-tile role="button" tabIndex={0} aria-pressed={active}
                         aria-label={label} title={`${label} · ${t.widgetDrag}`}
@@ -142,6 +142,9 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const [ioSources, setIoSources] = useState<IoSources | null>(null);
   const [ioBusy, setIoBusy] = useState(false);
   const [ioError, setIoError] = useState(false);
+  const [mediaSources, setMediaSources] = useState<MediaSources | null>(null);
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const [mediaError, setMediaError] = useState(false);
   const [presetScreen, setPresetScreen] = useState<string | null>(null);
   const [presetNotice, setPresetNotice] = useState("");
   const [presetUndo, setPresetUndo] = useState<{ before: WidgetLayout; after: WidgetLayout } | null>(null);
@@ -189,6 +192,15 @@ export function WidgetManager({ locale, t, connected }: Props) {
     try { setIoSources(await getIoSources()); }
     catch { setIoError(true); }
     finally { setIoBusy(false); }
+  }
+
+  async function refreshMediaSources() {
+    if (mediaBusy) return;
+    setMediaBusy(true);
+    setMediaError(false);
+    try { setMediaSources(await getMediaSources()); }
+    catch { setMediaSources(null); setMediaError(true); }
+    finally { setMediaBusy(false); }
   }
 
   function change(next: WidgetConfig) {
@@ -333,7 +345,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
                   <div key={kind} className="flex flex-col gap-2 rounded-xl border border-border p-3">
                     <p className="font-semibold">{t[kind]}</p>
                     <p className="flex-1 text-xs text-muted-foreground">{t[`${kind}Help`]}</p>
-                    <Button disabled={!primary || widgets.length >= limit} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : kind === "ram" ? "addRam" : kind === "gpu" ? "addGpu" : kind === "temperature" ? "addTemperature" : kind === "network" ? "addNetwork" : "addStorage"]}</Button>
+                    <Button disabled={!primary || widgets.length >= limit} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : kind === "ram" ? "addRam" : kind === "gpu" ? "addGpu" : kind === "temperature" ? "addTemperature" : kind === "network" ? "addNetwork" : kind === "storage" ? "addStorage" : "addMedia"]}</Button>
                   </div>
                 ))}
               </div>
@@ -469,6 +481,34 @@ export function WidgetManager({ locale, t, connected }: Props) {
                     ))}
                   </div> : (
                     <div className="space-y-3">
+                      {widget.kind === "media" && (
+                        <div className="space-y-3">
+                          <p className="text-xs text-muted-foreground">{t.mediaPrivacy}</p>
+                          <Button variant="outline" disabled={mediaBusy} onClick={() => void refreshMediaSources()}>{mediaBusy ? t.ioDiscovering : t.mediaRefreshSources}</Button>
+                          {mediaError && <p role="status" className="text-xs text-muted-foreground">{t.mediaSourceUnavailable}</p>}
+                          {mediaSources && !mediaSources.available && <p role="status" className="text-xs text-muted-foreground">{t.mediaEnableFirst}</p>}
+                          {mediaSources?.available && mediaSources.sources.length === 0 && <p className="text-xs text-muted-foreground">{t.mediaNoSession}</p>}
+                          <label className="block space-y-1 text-xs">{t.mediaSource}
+                            <select className={inputClass} value={widget.mediaSource ?? ""} onChange={(event) => change({ ...widget, mediaSource: event.target.value })}>
+                              <option value="">{t.mediaAutomatic}{mediaSources?.current ? ` · ${mediaSources.current}` : ""}</option>
+                              {widget.mediaSource && !mediaSources?.sources.includes(widget.mediaSource) && <option value={widget.mediaSource}>{widget.mediaSource} · {t.savedIoSource}</option>}
+                              {mediaSources?.sources.map((source) => <option key={source} value={source}>{source}</option>)}
+                            </select>
+                          </label>
+                          <label className="flex items-start gap-2 text-sm">
+                            <input type="checkbox" checked={widget.mediaControls ?? false} onChange={(event) => change({ ...widget, mediaControls: event.target.checked })} />
+                            <span>{t.mediaControls}<span className="block text-xs text-muted-foreground">{t.mediaControlsHelp}</span></span>
+                          </label>
+                          <div className="space-y-1 text-xs">
+                            <p>{t.storageDensity}</p>
+                            <div className="flex flex-wrap gap-2">
+                              {(["compact", "expanded"] as const).map((density) => (
+                                <Button key={density} variant={(widget.mediaDensity ?? "expanded") === density ? "default" : "outline"} aria-pressed={(widget.mediaDensity ?? "expanded") === density} disabled={!monitor} onClick={() => monitor && change(mediaSizePreset(widget, monitor, density))}>{t[density === "compact" ? "storageCompact" : "storageExpanded"]}</Button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
                       {(widget.kind === "network" || widget.kind === "storage") && (
                         <div className="space-y-2">
                           <Button variant="outline" disabled={ioBusy} onClick={() => void refreshIoSources()}>{ioBusy ? t.ioDiscovering : t.refreshIoSources}</Button>
@@ -521,18 +561,20 @@ export function WidgetManager({ locale, t, connected }: Props) {
                           <span className="block text-muted-foreground">{t.temperatureSourceHelp}</span>
                         </label>
                       )}
-                      {!(widget.kind === "storage" && widget.storageView === "combined" && widget.storageDensity === "compact") && (
+                      {widget.kind !== "media" && !(widget.kind === "storage" && widget.storageView === "combined" && widget.storageDensity === "compact") && (
                       <label className="block space-y-1 text-xs">{t.metricStyle}
                         <select className={inputClass} value={widget.metricStyle} onChange={(e) => change({ ...widget, metricStyle: e.target.value as WidgetConfig["metricStyle"] })}>
                           {metricStyles.map((style) => <option key={style} value={style}>{t[style]}</option>)}
                         </select>
                       </label>
                       )}
+                      {widget.kind !== "media" && (
                       <label className="block space-y-1 text-xs">{t.metricRefresh}
                         <select className={inputClass} value={widget.refreshSeconds} onChange={(e) => change({ ...widget, refreshSeconds: Number(e.target.value) as WidgetConfig["refreshSeconds"] })}>
                           {[1, 2, 5].map((seconds) => <option key={seconds} value={seconds}>{seconds} s</option>)}
                         </select>
                       </label>
+                      )}
                     </div>
                   )}
                 </div>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MonitorInfo, WidgetConfig } from "./native";
-import { createClock, createWidget, fitWidget, nextWidgetId, overviewBounds, resolveWidgetMonitor, maxWidgets, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, storageSizePreset } from "./widget-layout";
+import { createClock, createWidget, fitWidget, nextWidgetId, overviewBounds, resolveWidgetMonitor, maxWidgets, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, storageSizePreset, mediaSizePreset } from "./widget-layout";
 
 const monitor: MonitorInfo = {
   device: "display", primary: true,
@@ -142,5 +142,20 @@ describe("storage presentation presets", () => {
     expect(expanded.name).toBe("SSD");
     expect(expanded.x + expanded.width).toBeLessThanOrEqual(monitor.workArea.width);
     expect(expanded.y + expanded.height).toBeLessThanOrEqual(monitor.workArea.height);
+  });
+});
+
+
+describe("media presentation presets", () => {
+  it("creates a passive media tile and preserves source and control opt-in on resize", () => {
+    const widget = createWidget(7, monitor, "fr", "media");
+    expect(widget.kind).toBe("media");
+    expect(widget.mediaDensity).toBe("compact");
+    expect(widget.mediaControls ?? false).toBe(false);
+    const expanded = mediaSizePreset({ ...widget, mediaSource: "Spotify.exe", mediaControls: true }, monitor, "expanded");
+    expect([expanded.width, expanded.height]).toEqual([440, 240]);
+    expect(expanded.mediaSource).toBe("Spotify.exe");
+    expect(expanded.mediaControls).toBe(true);
+    expect(expanded.x + expanded.width).toBeLessThanOrEqual(monitor.workArea.width);
   });
 });
