@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { WidgetConfig } from "./lib/native";
 import "./widget.css";
 
-type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "storageView" | "storageDensity" | "storageVolume" | "x" | "y" | "width" | "height">;
+type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "storageView" | "storageDensity" | "storageVolume" | "mediaDensity" | "mediaControls" | "x" | "y" | "width" | "height">;
 
 interface Surface {
   width: number;
@@ -51,16 +51,43 @@ interface MetricDelivery {
   io?: Record<number, IoReading>;
 }
 
+interface MediaSample {
+  revision: number;
+  source: string;
+  title: string;
+  artist: string;
+  album: string;
+  playing: boolean;
+  canPlay: boolean;
+  canPause: boolean;
+  canPrevious: boolean;
+  canNext: boolean;
+  canSeek: boolean;
+  positionMs: number | null;
+  durationMs: number | null;
+  minSeekMs: number | null;
+  maxSeekMs: number | null;
+  artwork?: string | null;
+}
+
+type MediaAction = "play" | "pause" | "previous" | "next" | "seek";
+
 declare global {
   interface Window {
     __AETHER_SURFACE__?: Surface;
     __AETHER_METRICS__?: (delivery: MetricDelivery) => void;
+    __AETHER_MEDIA__?: (delivery: Record<number, MediaSample | null>) => void;
   }
 }
 
 const receivers = new Map<number, (sample: SystemSample, io?: IoReading) => void>();
 window.__AETHER_METRICS__ = ({ ids, sample, io }) => {
   for (const id of ids) receivers.get(id)?.(sample, io?.[id]);
+};
+
+const mediaReceivers = new Map<number, (sample: MediaSample | null) => void>();
+window.__AETHER_MEDIA__ = (delivery) => {
+  for (const [id, sample] of Object.entries(delivery)) mediaReceivers.get(Number(id))?.(sample);
 };
 
 type ClockUpdate = (now: Date) => void;
@@ -162,6 +189,174 @@ function mountCombinedStorage(panel: HTMLElement, config: RenderMember) {
   };
 }
 
+function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement, editing: boolean) {
+  const view = panel.querySelector<HTMLElement>(".media-view");
+  const cover = panel.querySelector<HTMLImageElement>(".media-art");
+  const placeholder = panel.querySelector<HTMLElement>(".media-art-placeholder");
+  const source = panel.querySelector<HTMLElement>(".media-source");
+  const title = panel.querySelector<HTMLElement>(".media-title");
+  const artist = panel.querySelector<HTMLElement>(".media-artist");
+  const status = panel.querySelector<HTMLElement>(".media-status");
+  const controls = panel.querySelector<HTMLElement>(".media-controls");
+  const previous = panel.querySelector<HTMLButtonElement>(".media-previous");
+  const play = panel.querySelector<HTMLButtonElement>(".media-play");
+  const next = panel.querySelector<HTMLButtonElement>(".media-next");
+  const progress = panel.querySelector<HTMLProgressElement>(".media-progress");
+  const seek = panel.querySelector<HTMLInputElement>(".media-seek");
+  const position = panel.querySelector<HTMLElement>(".media-position");
+  const duration = panel.querySelector<HTMLElement>(".media-duration");
+  const error = panel.querySelector<HTMLElement>(".media-error");
+  if (!view || !cover || !placeholder || !source || !title || !artist || !status || !controls || !previous || !play || !next || !progress || !seek || !position || !duration || !error) return;
+
+  tile.lang = config.locale;
+  panel.dataset.color = config.color;
+  panel.style.opacity = String(config.opacity / 100);
+  panel.hidden = false;
+  view.hidden = false;
+  view.dataset.density = config.mediaDensity === "compact" ? "compact" : "expanded";
+  const fr = config.locale === "fr";
+  const interactive = config.mediaControls === true && !editing;
+  controls.hidden = !interactive;
+  previous.setAttribute("aria-label", fr ? "Piste précédente" : "Previous track");
+  next.setAttribute("aria-label", fr ? "Piste suivante" : "Next track");
+  seek.setAttribute("aria-label", fr ? "Position de lecture" : "Playback position");
+
+  let current: MediaSample | null = null;
+  let busy = false;
+  let scrubbing = false;
+  let scrubRevision: number | null = null;
+  let staleTimer: number | undefined;
+  let artwork: string | null = null;
+  const validTime = (ms: number | null | undefined): ms is number =>
+    typeof ms === "number" && Number.isSafeInteger(ms) && ms >= 0;
+  const formatTime = (ms: number | null | undefined) => {
+    if (!validTime(ms)) return "—";
+    const seconds = Math.floor(ms / 1000);
+    const minutes = Math.floor(seconds / 60);
+    return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+  };
+
+  function showArtwork(value: string | null) {
+    // The host validates image dimensions/type and encodes local bytes.
+    // Never use a provider-supplied URL or HTML.
+    const safe = value && value.length <= 350_000 && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value) ? value : null;
+    if (safe === artwork) return;
+    artwork = safe;
+    cover.hidden = !safe;
+    placeholder.hidden = !!safe;
+    if (safe) cover.src = safe;
+    else cover.removeAttribute("src");
+  }
+  cover.addEventListener("error", () => {
+    cover.hidden = true;
+    placeholder.hidden = false;
+  });
+
+  function render() {
+    const data = current;
+    setText(source, data?.source || (fr ? "Multimédia" : "Media"));
+    setText(title, data ? data.title || (fr ? "Titre inconnu" : "Unknown title") : (fr ? "Aucune lecture" : "No media playing"));
+    setText(artist, data ? [data.artist, data.album].filter(Boolean).join(" · ") : (fr ? "Aucune session disponible" : "No session available"));
+    setText(status, data ? data.playing ? (fr ? "En lecture" : "Playing") : (fr ? "En pause / arrêté" : "Paused / stopped") : "");
+    previous.disabled = !interactive || busy || !data?.canPrevious;
+    next.disabled = !interactive || busy || !data?.canNext;
+    play.disabled = !interactive || busy || !data || !(data.playing ? data.canPause : data.canPlay);
+    setText(play, data?.playing ? "❚❚" : "▶");
+    play.setAttribute("aria-label", data?.playing ? (fr ? "Pause" : "Pause") : (fr ? "Lecture" : "Play"));
+    const length = data?.durationMs;
+    const elapsed = data?.positionMs;
+    const hasTimeline = validTime(length) && length > 0 && validTime(elapsed);
+    const min = data?.minSeekMs;
+    const max = data?.maxSeekMs;
+    const canSeek = interactive && !!data?.canSeek && hasTimeline && validTime(min) && validTime(max) && min < max && max <= length;
+    progress.hidden = !hasTimeline || canSeek;
+    seek.hidden = !canSeek;
+    seek.disabled = busy || !canSeek;
+    if (hasTimeline) {
+      progress.max = length;
+      progress.value = Math.min(elapsed, length);
+    }
+    if (canSeek && !scrubbing) {
+      seek.min = String(min);
+      seek.max = String(max);
+      seek.value = String(Math.max(min, Math.min(max, elapsed)));
+    }
+    setText(position, formatTime(elapsed));
+    setText(duration, formatTime(length));
+  }
+
+  function update(data: MediaSample | null) {
+    window.clearTimeout(staleTimer);
+    if (!data || current?.revision !== data.revision) {
+      scrubbing = false;
+      scrubRevision = null;
+      showArtwork(null);
+      setText(error, "");
+    }
+    current = data;
+    if (data && data.artwork !== undefined) showArtwork(data.artwork);
+    render();
+    if (data) staleTimer = window.setTimeout(() => update(null), 9000);
+  }
+
+  async function send(action: MediaAction, positionMs: number | null = null, revision = current?.revision) {
+    if (!interactive || busy || revision === undefined || current?.revision !== revision) return;
+    busy = true;
+    setText(error, "");
+    render();
+    try {
+      await invoke("control_media", { action, revision, positionMs });
+    } catch (reason) {
+      setText(error, String(reason) === "unknownResult"
+        ? (fr ? "Résultat inconnu" : "Result unknown")
+        : (fr ? "Commande indisponible ou refusée" : "Command unavailable or rejected"));
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  if (interactive) {
+    previous.addEventListener("click", () => void send("previous"));
+    next.addEventListener("click", () => void send("next"));
+    play.addEventListener("click", () => void send(current?.playing ? "pause" : "play"));
+    seek.addEventListener("pointerdown", () => {
+      scrubbing = true;
+      scrubRevision = current?.revision ?? null;
+    });
+    seek.addEventListener("pointercancel", () => {
+      scrubbing = false;
+      scrubRevision = null;
+      render();
+    });
+    seek.addEventListener("change", () => {
+      const revision = scrubRevision ?? current?.revision;
+      const ms = Number(seek.value);
+      scrubbing = false;
+      scrubRevision = null;
+      if (validTime(ms) && revision !== undefined) void send("seek", ms, revision);
+      render();
+    });
+    seek.addEventListener("pointerup", () => {
+      // Release a drag that did not change the slider; let the change
+      // handler run first if WebView emits it at pointer release.
+      window.setTimeout(() => {
+        scrubbing = false;
+        scrubRevision = null;
+        render();
+      }, 0);
+    });
+  }
+  mediaReceivers.set(config.id, update);
+  update(null);
+  window.addEventListener("pagehide", () => {
+    window.clearTimeout(staleTimer);
+    mediaReceivers.delete(config.id);
+    current = null;
+    showArtwork(null);
+  }, { once: true });
+}
+
 function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
   const clock = tile.querySelector<HTMLElement>(".clock");
   const time = tile.querySelector<HTMLElement>(".time");
@@ -193,7 +388,13 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
     clocks.set(interval, updates);
   }
 
-  if (config && config.kind !== "clock" && clock && time && date) {
+  if (config.kind === "media" && clock && time && date) {
+    time.hidden = true;
+    date.hidden = true;
+    mountMedia(config, tile, clock, editing);
+  }
+
+  if (config && config.kind !== "clock" && config.kind !== "media" && clock && time && date) {
     tile.lang = config.locale;
     clock.dataset.color = config.color;
     clock.style.opacity = String(config.opacity / 100);

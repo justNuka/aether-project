@@ -11,6 +11,31 @@
         <div class="clock" hidden>
           <div class="time"></div>
           <div class="date"></div>
+          <div class="media-view" hidden>
+            <div class="media-main">
+              <div class="media-cover">
+                <img class="media-art" alt="" hidden />
+                <div class="media-art-placeholder" aria-hidden="true">♪</div>
+              </div>
+              <div class="media-info">
+                <div class="media-source"></div>
+                <div class="media-title"></div>
+                <div class="media-artist"></div>
+                <div class="media-status"></div>
+                <div class="media-controls" hidden>
+                  <button type="button" class="media-previous" disabled>❮</button>
+                  <button type="button" class="media-play" disabled>▶</button>
+                  <button type="button" class="media-next" disabled>❯</button>
+                </div>
+              </div>
+            </div>
+            <div class="media-timeline">
+              <progress class="media-progress" max="1" value="0" hidden></progress>
+              <input class="media-seek" type="range" min="0" max="1" step="1" disabled hidden />
+              <div class="media-times"><span class="media-position">—</span><span class="media-duration">—</span></div>
+            </div>
+            <div class="media-error" role="status"></div>
+          </div>
           <div class="metric" hidden>
             <div class="metric-label"></div>
             <div class="metric-value">—</div>
