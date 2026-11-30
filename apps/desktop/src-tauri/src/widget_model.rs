@@ -653,6 +653,41 @@ mod tests {
     }
 
     #[test]
+    fn interactive_media_has_an_independent_surface_in_both_id_orders() {
+        let mut media = clock();
+        media.kind = WidgetKind::Media;
+        media.media_controls = true;
+        let mut passive = clock();
+        passive.id = 2;
+        let placement = Placement {
+            monitor: "display".into(),
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 150,
+        };
+        let build = |first: WidgetConfig, second: WidgetConfig| {
+            plan_surfaces(
+                vec![
+                    SurfaceMember { config: first, placement: placement.clone() },
+                    SurfaceMember { config: second, placement: placement.clone() },
+                ],
+                false,
+                false,
+            )
+        };
+        let plans = build(media.clone(), passive.clone());
+        assert_eq!(plans.len(), 2);
+        assert!(plans[0].interactive_media());
+        media.id = 3;
+        let plans = build(passive.clone(), media.clone());
+        assert_eq!(plans.len(), 2);
+        assert!(plans[1].interactive_media());
+        media.media_controls = false;
+        assert_eq!(build(passive, media).len(), 1);
+    }
+
+    #[test]
     fn media_configuration_is_opt_in_and_validated() {
         let mut widget = clock();
         let legacy = serde_json::to_value(&widget).unwrap();

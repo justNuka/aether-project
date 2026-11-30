@@ -136,21 +136,26 @@ fn app_id(session: &Session) -> Option<String> {
 struct Sessions {
     current: Option<Session>,
     items: Vec<(String, Session)>,
+    complete: bool,
 }
 
 impl Sessions {
     fn read(manager: &Manager) -> Option<Self> {
         let view = manager.GetSessions().ok()?;
         let mut items = Vec::new();
-        for index in 0..view.Size().ok()?.min(MAX_SESSIONS) {
+        let size = view.Size().ok()?;
+        let mut complete = size <= MAX_SESSIONS;
+        for index in 0..size.min(MAX_SESSIONS) {
             if let Ok(session) = view.GetAt(index)
                 && let Some(source) = app_id(&session)
             {
                 items.push((source, session));
+            } else {
+                complete = false;
             }
         }
         let current = manager.GetCurrentSession().ok().filter(|session| app_id(session).is_some());
-        Some(Self { current, items })
+        Some(Self { current, items, complete })
     }
 
     fn select(&self, source: &str) -> Option<Session> {
@@ -159,7 +164,7 @@ impl Sessions {
         {
             return Some(current.clone());
         }
-        if source.is_empty() {
+        if source.is_empty() || !self.complete {
             return None;
         }
         let mut matches = self.items.iter().filter(|(id, _)| id == source);
@@ -242,7 +247,7 @@ fn relative_ms(ticks: i64, start: i64) -> Option<u64> {
     u64::try_from(delta).ok().map(|value| value / 10_000)
 }
 
-fn timeline(session: &Session, playing: bool) -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
+fn timeline(session: &Session, playing: bool, rate: f64) -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
     let Ok(timeline) = session.GetTimelineProperties() else {
         return (None, None, None, None);
     };
@@ -255,7 +260,7 @@ fn timeline(session: &Session, playing: bool) -> (Option<u64>, Option<u64>, Opti
     };
     let mut position = relative_ms(position.Duration.max(start), start).unwrap_or(0).min(duration);
     // WinRT DateTime is 100ns since 1601. Estimate only from a sane,
-    // recently updated timestamp; do not extrapolate indefinitely.
+    // timestamp with a bounded age and a valid playback rate.
     if playing
         && let Ok(updated) = timeline.LastUpdatedTime()
         && let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH)
@@ -263,9 +268,11 @@ fn timeline(session: &Session, playing: bool) -> (Option<u64>, Option<u64>, Opti
         let now_ticks = i64::try_from(now.as_nanos() / 100).ok()
             .and_then(|ticks| ticks.checked_add(116_444_736_000_000_000));
         if let Some(elapsed) = now_ticks.and_then(|ticks| relative_ms(ticks, updated.UniversalTime))
-            && elapsed <= 30_000
+            && elapsed <= duration.min(86_400_000)
+            && rate.is_finite()
+            && (0.0..=16.0).contains(&rate)
         {
-            position = position.saturating_add(elapsed).min(duration);
+            position = position.saturating_add((elapsed as f64 * rate) as u64).min(duration);
         }
     }
     let min = timeline.MinSeekTime().ok().and_then(|value| relative_ms(value.Duration, start));
@@ -300,7 +307,8 @@ fn sample(session: Session, old: Option<&Entry>, stop: &AtomicBool) -> Option<En
         (artwork(&properties), Instant::now())
     };
     let revision = same_track.map_or_else(|| NEXT_REVISION.fetch_add(1, Ordering::Relaxed), |old| old.sample.revision);
-    let (position_ms, duration_ms, min_seek_ms, max_seek_ms) = timeline(&session, playing);
+    let rate = playback.PlaybackRate().and_then(|value| value.Value()).unwrap_or(1.0);
+    let (position_ms, duration_ms, min_seek_ms, max_seek_ms) = timeline(&session, playing, rate);
     let can_seek = controls.IsPlaybackPositionEnabled().unwrap_or(false)
         && min_seek_ms.zip(max_seek_ms).zip(duration_ms).is_some_and(|((min, max), duration)| min < max && max <= duration);
     Some(Entry {
@@ -334,6 +342,18 @@ fn execute(manager: &Manager, targets: &[MediaTarget], entries: &BTreeMap<u32, E
         MediaAction::Previous if controls.IsPreviousEnabled().unwrap_or(false) => session.TrySkipPreviousAsync(),
         MediaAction::Next if controls.IsNextEnabled().unwrap_or(false) => session.TrySkipNextAsync(),
         MediaAction::Seek(ms) if controls.IsPlaybackPositionEnabled().unwrap_or(false) => {
+            // A seek is track-relative, so recheck current metadata before
+            // interpreting the position. Never silently seek a changed track.
+            let props = session.TryGetMediaPropertiesAsync()
+                .and_then(|operation| operation.join()).map_err(|_| "unavailable")?;
+            if clean(props.Title().unwrap_or_default().to_string()) != entry.sample.title
+                || clean(props.Artist().unwrap_or_default().to_string()) != entry.sample.artist
+                || clean(props.AlbumTitle().unwrap_or_default().to_string()) != entry.sample.album
+                || stop.load(Ordering::Acquire)
+                || request.created.elapsed() > REQUEST_AGE
+            {
+                return Err("changed");
+            }
             let timeline = session.GetTimelineProperties().map_err(|_| "unavailable")?;
             let start = timeline.StartTime().map_err(|_| "unavailable")?.Duration;
             let position = i64::try_from(ms).ok().and_then(|ms| ms.checked_mul(10_000)).and_then(|ticks| start.checked_add(ticks)).ok_or("invalidPosition")?;

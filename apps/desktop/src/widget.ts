@@ -220,6 +220,7 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
   previous.setAttribute("aria-label", fr ? "Piste précédente" : "Previous track");
   next.setAttribute("aria-label", fr ? "Piste suivante" : "Next track");
   seek.setAttribute("aria-label", fr ? "Position de lecture" : "Playback position");
+  progress.setAttribute("aria-label", fr ? "Progression" : "Progress");
 
   let current: MediaSample | null = null;
   let busy = false;
@@ -236,7 +237,7 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
     return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
   };
 
-  function showArtwork(value: string | null) {
+  const showArtwork = (value: string | null) => {
     // The host validates image dimensions/type and encodes local bytes.
     // Never use a provider-supplied URL or HTML.
     const safe = value && value.length <= 350_000 && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value) ? value : null;
@@ -246,13 +247,13 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
     placeholder.hidden = !!safe;
     if (safe) cover.src = safe;
     else cover.removeAttribute("src");
-  }
+  };
   cover.addEventListener("error", () => {
     cover.hidden = true;
     placeholder.hidden = false;
   });
 
-  function render() {
+  const render = () => {
     const data = current;
     setText(source, data?.source || (fr ? "Multimédia" : "Media"));
     setText(title, data ? data.title || (fr ? "Titre inconnu" : "Unknown title") : (fr ? "Aucune lecture" : "No media playing"));
@@ -262,7 +263,7 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
     next.disabled = !interactive || busy || !data?.canNext;
     play.disabled = !interactive || busy || !data || !(data.playing ? data.canPause : data.canPlay);
     setText(play, data?.playing ? "❚❚" : "▶");
-    play.setAttribute("aria-label", data?.playing ? (fr ? "Pause" : "Pause") : (fr ? "Lecture" : "Play"));
+    play.setAttribute("aria-label", data?.playing ? "Pause" : (fr ? "Lecture" : "Play"));
     const length = data?.durationMs;
     const elapsed = data?.positionMs;
     const hasTimeline = validTime(length) && length > 0 && validTime(elapsed);
@@ -283,13 +284,13 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
     }
     setText(position, formatTime(elapsed));
     setText(duration, formatTime(length));
-  }
+  };
 
-  function update(data: MediaSample | null) {
+  const update = (data: MediaSample | null) => {
     window.clearTimeout(staleTimer);
     if (!data || current?.revision !== data.revision) {
-      scrubbing = false;
-      scrubRevision = null;
+      // Keep the original drag revision until release; a track change
+      // must not turn an old seek gesture into a command for a new track.
       showArtwork(null);
       setText(error, "");
     }
@@ -297,9 +298,9 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
     if (data && data.artwork !== undefined) showArtwork(data.artwork);
     render();
     if (data) staleTimer = window.setTimeout(() => update(null), 9000);
-  }
+  };
 
-  async function send(action: MediaAction, positionMs: number | null = null, revision = current?.revision) {
+  const send = async (action: MediaAction, positionMs: number | null = null, revision = current?.revision) => {
     if (!interactive || busy || revision === undefined || current?.revision !== revision) return;
     busy = true;
     setText(error, "");
@@ -314,7 +315,7 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
       busy = false;
       render();
     }
-  }
+  };
 
   if (interactive) {
     previous.addEventListener("click", () => void send("previous"));
@@ -330,7 +331,7 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
       render();
     });
     seek.addEventListener("change", () => {
-      const revision = scrubRevision ?? current?.revision;
+      const revision = scrubbing ? scrubRevision ?? undefined : current?.revision;
       const ms = Number(seek.value);
       scrubbing = false;
       scrubRevision = null;

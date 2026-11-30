@@ -42,6 +42,7 @@ struct RunningWidget {
     last_foreground: Option<bool>,
     last_metrics: BTreeMap<u32, Instant>,
     last_media: BTreeMap<u32, Option<Arc<MediaSample>>>,
+    last_media_art: BTreeMap<u32, Instant>,
 }
 
 const PROMOTION_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -410,6 +411,7 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
                         last_foreground: None,
                         last_metrics: BTreeMap::new(),
                         last_media: BTreeMap::new(),
+                        last_media_art: BTreeMap::new(),
                     },
                 );
             }
@@ -643,6 +645,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                 }
                 let mut media_deliveries = BTreeMap::new();
                 let mut changed_media = Vec::new();
+                let mut sent_art = Vec::new();
                 for member in &running.plan.members {
                     let config = &member.config;
                     if config.kind != WidgetKind::Media {
@@ -662,7 +665,7 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         continue;
                     }
                     let payload = if let Some(current) = &current {
-                        let same_art = previous
+                        let same_art = running.last_media_art.get(&config.id).is_some_and(|at| now.duration_since(*at) < Duration::from_secs(30)) && previous
                             .and_then(Option::as_ref)
                             .is_some_and(|old| {
                                 old.revision == current.revision
@@ -671,6 +674,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         let mut data = (**current).clone();
                         if same_art {
                             data.artwork = None;
+                        } else {
+                            sent_art.push(config.id);
                         }
                         let mut payload = serde_json::to_value(data).unwrap_or_default();
                         if same_art && let Some(object) = payload.as_object_mut() {
@@ -691,6 +696,9 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                         .is_ok()
                     {
                         running.last_media.extend(changed_media);
+                        for id in sent_art {
+                            running.last_media_art.insert(id, now);
+                        }
                     }
                 }
                 if let Some(sample) = sample {
