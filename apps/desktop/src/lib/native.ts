@@ -93,7 +93,8 @@ export interface WidgetConfig {
   temperatureSource?: TemperatureSource;
   networkInterface?: string;
   storageVolume?: string | null;
-  storageView?: "capacity" | "activity";
+  storageView?: "capacity" | "activity" | "combined";
+  storageDensity?: "compact" | "expanded";
 }
 
 export interface WidgetLayout {
@@ -143,6 +144,7 @@ export function editWidgets(editing: boolean, commit = false, snap = true): Prom
 export interface IoSources {
   interfaces: { id: string; label: string; connected: boolean }[] | null;
   volumes: string[] | null;
+  automaticInterface: string | null;
 }
 
 export function getIoSources(): Promise<IoSources> {

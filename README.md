@@ -67,4 +67,4 @@ Closing settings releases its WebView and cancels unsaved editing; saved widgets
 
 GPU utilization, dedicated/shared memory use, GPU memory clock and GPU/Windows thermal-zone temperature are experimental, driver-dependent readings. CPU package temperature is not inferred from ACPI zones. See [ADR 0014](docs/adr/0014-gpu-thermal-telemetry.md).
 
-Network and fixed-volume monitoring add local interface/drive selection, receive/transmit and read/write rates, capacity and logical-volume activity. See [ADR 0015](docs/adr/0015-network-storage-telemetry.md). No packet capture or physical disk health monitoring.
+Network and fixed-volume monitoring add local interface/drive selection, receive/transmit and read/write rates, capacity and logical-volume activity. Routing-aware automatic selection and combined compact/expanded storage views are described in [ADR 0016](docs/adr/0016-network-auto-and-combined-storage.md). See [ADR 0015](docs/adr/0015-network-storage-telemetry.md). No packet capture or physical disk health monitoring.

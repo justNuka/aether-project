@@ -28,6 +28,7 @@ export function createWidget(id: number, monitor: MonitorInfo, locale: "en" | "f
     width: 300, height: 150, mode: "desktop", opacity: 85,
     color: kind === "ram" || kind === "network" ? "blue" : kind === "gpu" || kind === "storage" ? "green" : kind === "temperature" ? "neutral" : "violet", locale, hour24: true, seconds: false, date: true,
     refreshSeconds: 1, metricStyle: kind === "ram" ? "ring" : "graph",
+    ...(kind === "storage" ? { storageView: "combined" as const, storageDensity: "compact" as const, width: 300, height: 128 } : {}),
   }, monitor);
 }
 
@@ -155,4 +156,13 @@ export function applyLayoutPreset(widgets: WidgetConfig[], monitors: MonitorInfo
   }
   if (!replacements.size) return { ok: false, reason: "noWidgets" };
   return { ok: true, widgets: widgets.map((widget) => replacements.get(widget.id) ?? widget) };
+}
+
+
+// A presentation preset changes the selected storage tile only. Manual
+// resize and placement remain available; use the existing work-area clamp.
+export function storageSizePreset(widget: WidgetConfig, monitor: MonitorInfo, density: "compact" | "expanded"): WidgetConfig {
+  if (widget.kind !== "storage") return widget;
+  const [width, height] = density === "compact" ? [300, 128] : [400, 220];
+  return fitWidget({ ...widget, storageDensity: density, width, height }, monitor);
 }

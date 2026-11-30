@@ -1,6 +1,6 @@
 # ADR 0015 — Network and fixed-volume telemetry
 
-Status: Proposed; build and Windows functional acceptance pending.
+Status: Accepted for explicit selection and storage on the tested laptop; original automatic selection failed. Revised automatic selection and combined storage presentation pending acceptance (ADR 0016).
 
 ## Network
 
@@ -28,3 +28,7 @@ References:
 ## Acceptance
 
 Compare selected NIC rates against Task Manager using the same interface and units (bytes vs bits), then normal download/upload, disconnection/reconnect, multiple adapters and explicit selection. Compare fixed-volume capacity against Explorer, logical-disk rates against PerfMon on the same volume during ordinary file copy. Test missing counters and unavailable volumes without substituting zero, graph/ring/bar, 1/2/5 s refresh, French/English, save/restart, edit/presets, grouped focus and teardown. Measure matched layouts with and without I/O demand, note actual surfaces, widget mix and cadence. No new performance measurements claimed until tested.
+
+## Acceptance — 2026-11-30
+
+Maintainer reported 13/14 checks passed on Windows 11 build 26200, Intel Core i7-1355U (12 logical processors), 16,028 MiB RAM. Explicit Ethernet/Wi-Fi selection, traffic comparison, reconnect, volume discovery and capacity, read/write rates, activity, three styles, concurrent widgets, Win+D/editing, persistence and disable passed. Automatic network selection failed; exact symptom or adapter selected was not reported. Follow-up requests: combined capacity/activity storage tile and compact/expanded presentation. See ADR 0016. Verified seven-widget mixed benchmark recorded in docs/performance.md.
