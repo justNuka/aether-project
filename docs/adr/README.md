@@ -21,3 +21,4 @@ ADRs record a decision, context and consequences. Use the next sequential number
 - [0017 — Local media sessions and scoped interaction](0017-local-media-sessions.md)
 - [0018 — Local media timeline and immediate snapshot publication](0018-media-responsiveness.md)
 - [0019 — Advanced hardware sensor provider feasibility](0019-advanced-hardware-provider.md)
+- [0020 — Independent custom dock, first implementation slice](0020-independent-dock.md)
