@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-media-sources"
+description = "Enables the get_media_sources command without any pre-configured scope."
+commands.allow = ["get_media_sources"]
+
+[[permission]]
+identifier = "deny-get-media-sources"
+description = "Denies the get_media_sources command without any pre-configured scope."
+commands.deny = ["get_media_sources"]
