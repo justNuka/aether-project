@@ -217,6 +217,7 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
   const fr = config.locale === "fr";
   const interactive = config.mediaControls === true && !editing;
   controls.hidden = !interactive;
+  view.dataset.interactive = String(interactive);
   previous.setAttribute("aria-label", fr ? "Piste précédente" : "Previous track");
   next.setAttribute("aria-label", fr ? "Piste suivante" : "Next track");
   seek.setAttribute("aria-label", fr ? "Position de lecture" : "Playback position");

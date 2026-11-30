@@ -94,6 +94,6 @@ body { font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
 .media-times { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .media-error:empty { display: none; }
 .media-error { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.media-view[data-density="compact"] .media-status { display: none; }
+.media-view[data-density="compact"][data-interactive="true"] .media-status { display: none; }
 .media-view[data-density="expanded"] .media-cover { width: min(36cqw, 56cqh); }
 .media-view[data-density="expanded"] .media-artist { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
