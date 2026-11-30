@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { WidgetConfig } from "./lib/native";
-import { mediaMaxAgeMs, projectMediaPosition, validMediaTime } from "./lib/media-timeline";
+import { mediaMaxAgeMs, mediaProgressPercent, projectMediaPosition, validMediaTime } from "./lib/media-timeline";
 import "./widget.css";
 
 type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "storageView" | "storageDensity" | "storageVolume" | "mediaDensity" | "mediaControls" | "x" | "y" | "width" | "height">;
@@ -221,15 +221,17 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
   const previous = panel.querySelector<HTMLButtonElement>(".media-previous");
   const play = panel.querySelector<HTMLButtonElement>(".media-play");
   const next = panel.querySelector<HTMLButtonElement>(".media-next");
-  const progress = panel.querySelector<HTMLProgressElement>(".media-progress");
+  const progress = panel.querySelector<HTMLElement>(".media-progress");
+  const progressFill = panel.querySelector<HTMLElement>(".media-progress-fill");
   const seek = panel.querySelector<HTMLInputElement>(".media-seek");
   const position = panel.querySelector<HTMLElement>(".media-position");
   const duration = panel.querySelector<HTMLElement>(".media-duration");
   const error = panel.querySelector<HTMLElement>(".media-error");
-  if (!view || !cover || !placeholder || !source || !title || !artist || !status || !controls || !previous || !play || !next || !progress || !seek || !position || !duration || !error) return;
+  if (!view || !cover || !placeholder || !source || !title || !artist || !status || !controls || !previous || !play || !next || !progress || !progressFill || !seek || !position || !duration || !error) return;
 
   tile.lang = config.locale;
   panel.dataset.color = config.color;
+  panel.dataset.media = "true";
   panel.style.opacity = String(config.opacity / 100);
   panel.hidden = false;
   view.hidden = false;
@@ -310,12 +312,20 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
     const dragging = scrubbing && scrubRevision === data?.revision;
     const preview = dragging ? Number(seek.value) : seekPreview?.position;
     const elapsed = estimate === null ? null : validTime(preview) ? preview : Math.floor(estimate);
-    progress.hidden = !hasTimeline || canSeek;
+    // Keep one visual track in the same slot in every state. The range
+    // input is only an interaction layer, not the source of the visible fill.
+    progress.setAttribute("aria-hidden", String(canSeek));
     seek.hidden = !canSeek;
     seek.disabled = busy || !canSeek;
-    if (hasTimeline && elapsed !== null) {
-      progress.max = length;
-      progress.value = Math.min(elapsed, length);
+    const percent = mediaProgressPercent(elapsed, length);
+    const width = `${percent ?? 0}%`;
+    if (progressFill.style.width !== width) progressFill.style.width = width;
+    if (percent === null) {
+      progress.removeAttribute("aria-valuenow");
+      progress.setAttribute("aria-valuetext", fr ? "Indisponible" : "Unavailable");
+    } else {
+      progress.setAttribute("aria-valuenow", String(Math.round(percent)));
+      progress.removeAttribute("aria-valuetext");
     }
     if (canSeek && !scrubbing && elapsed !== null) {
       seek.min = String(min);
@@ -392,7 +402,7 @@ function mountMedia(config: RenderMember, tile: HTMLElement, panel: HTMLElement,
       scrubRevision = current?.revision ?? null;
     });
     seek.addEventListener("input", () => {
-      if (scrubbing && scrubRevision === current?.revision) setText(position, formatTime(Number(seek.value)));
+      if (scrubbing && scrubRevision === current?.revision) renderTimeline();
     });
     seek.addEventListener("pointercancel", () => {
       scrubbing = false;

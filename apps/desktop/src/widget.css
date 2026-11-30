@@ -71,29 +71,43 @@ body { font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
 .metric[data-storage-compact="true"] .metric-value { font-size: clamp(12px, min(10cqw, 23cqh), 70px); }
 .metric[data-storage-compact="true"] .metric-graph { height: 15cqh; }
 
-/* Media uses only its own bounded tile; passive surfaces stay click-through. */
-.media-view { display: flex; flex: 1; width: 100%; min-height: 0; flex-direction: column; justify-content: center; gap: 2cqh; }
-.media-main { display: flex; align-items: center; gap: 3cqw; min-width: 0; min-height: 0; }
-.media-cover { flex: 0 0 auto; width: min(28cqw, 54cqh); aspect-ratio: 1; border-radius: min(3cqw, 6cqh); overflow: hidden; background: #ffffff10; }
+/* Media keeps a permanent timeline slot and reserved status space.
+   Changes in command state, capabilities or metadata must not recenter it. */
+.clock[data-media="true"] { padding: min(3cqw, 4cqh); }
+.media-view { display: grid; flex: 1; width: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; gap: 1.5cqh; }
+.media-view[data-interactive="true"] { grid-template-rows: minmax(0, 1fr) auto auto; }
+.media-main { display: flex; align-items: center; gap: 3cqw; min-width: 0; min-height: 0; overflow: hidden; }
+.media-cover { flex: 0 0 auto; height: min(100%, 28cqw, 54cqh); aspect-ratio: 1; border-radius: min(3cqw, 6cqh); overflow: hidden; background: #ffffff10; }
 .media-art { width: 100%; height: 100%; object-fit: cover; display: block; }
 .media-art-placeholder { width: 100%; height: 100%; display: grid; place-items: center; font-size: min(15cqw, 35cqh); color: var(--sub); }
-.media-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1cqh; }
-.media-source, .media-title, .media-artist, .media-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.media-source, .media-status, .media-artist, .media-times, .media-error { color: var(--sub); font-size: clamp(8px, min(3.2cqw, 8cqh), 22px); }
+.media-info { min-width: 0; max-height: 100%; flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 1cqh; overflow: hidden; }
+.media-source, .media-title, .media-artist, .media-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; min-height: 1lh; }
+.media-source, .media-status, .media-artist, .media-times, .media-error { color: var(--sub); font-size: clamp(8px, min(3.2cqw, 8cqh), 22px); line-height: 1.2; }
 .media-title { font-size: clamp(12px, min(5.2cqw, 14cqh), 40px); line-height: 1.15; font-weight: 600; }
-.media-controls { display: flex; align-items: center; gap: min(2cqw, 4cqh); }
-.media-controls button { border: 1px solid #ffffff20; background: #ffffff12; color: var(--ink); font: inherit; font-size: clamp(11px, min(4cqw, 12cqh), 28px); border-radius: 999px; width: min(10cqw, 23cqh); aspect-ratio: 1; cursor: pointer; padding: 0; }
+.media-controls { display: flex; flex: 0 0 auto; align-items: center; gap: min(2cqw, 4cqh); }
+.media-controls button { display: grid; place-items: center; flex: 0 0 auto; border: 1px solid #ffffff20; background: #ffffff12; color: var(--ink); font: inherit; font-size: clamp(11px, min(4cqw, 12cqh), 28px); line-height: 1; border-radius: 999px; width: min(10cqw, 19cqh); height: min(10cqw, 19cqh); cursor: pointer; padding: 0; }
 .media-controls button:disabled { opacity: .35; cursor: default; }
 .media-controls button:enabled:hover { background: #ffffff30; }
 .media-controls button:focus-visible, .media-seek:focus-visible { outline: 2px solid var(--sub); outline-offset: 1px; }
-.media-timeline { display: flex; flex-direction: column; gap: 1cqh; }
-.media-progress { appearance: none; width: 100%; height: max(3px, 3cqh); border: 0; border-radius: 999px; overflow: hidden; background: #ffffff20; }
-.media-progress::-webkit-progress-bar { background: #ffffff20; }
-.media-progress::-webkit-progress-value { background: var(--sub); }
-.media-seek { width: 100%; margin: 0; height: max(10px, 8cqh); accent-color: var(--sub); cursor: pointer; }
-.media-times { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
-.media-error:empty { display: none; }
-.media-error { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.media-timeline { display: flex; flex-direction: column; gap: .5cqh; min-width: 0; }
+.media-track-slot { position: relative; width: 100%; height: max(12px, 9cqh); display: flex; align-items: center; }
+.media-progress { width: 100%; height: max(4px, 3cqh); border-radius: 999px; overflow: hidden; background: #ffffff30; }
+.media-progress-fill { height: 100%; width: 0; border-radius: inherit; background: var(--sub); }
+.media-seek { appearance: none; -webkit-appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.media-seek::-webkit-slider-runnable-track { height: 100%; background: transparent; }
+.media-seek::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: min(12px, 9cqh); height: min(12px, 9cqh); margin-top: calc((max(12px, 9cqh) - min(12px, 9cqh)) / 2); border: 1px solid var(--panel); border-radius: 50%; background: var(--sub); }
+.media-seek:disabled { cursor: default; }
+.media-times { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; min-height: 1lh; }
+.media-error { height: 1lh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.media-error:empty { visibility: hidden; }
+.media-view[data-interactive="false"] .media-error { display: none; }
 .media-view[data-density="compact"][data-interactive="true"] .media-status { display: none; }
-.media-view[data-density="expanded"] .media-cover { width: min(36cqw, 56cqh); }
-.media-view[data-density="expanded"] .media-artist { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.media-view[data-density="expanded"] .media-cover { height: min(100%, 36cqw, 56cqh); }
+.media-view[data-density="expanded"] .media-artist { height: 2lh; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* Prioritize the title, controls and permanent timeline on tiny manually
+   resized tiles rather than allowing metadata to push the timeline out. */
+@container (height < 110px) {
+  .media-source, .media-artist, .media-status { display: none !important; }
+  .media-info { gap: .5cqh; }
+  .media-controls button { width: min(10cqw, 18cqh); height: min(10cqw, 18cqh); }
+}

@@ -30,8 +30,12 @@
               </div>
             </div>
             <div class="media-timeline">
-              <progress class="media-progress" max="1" value="0" hidden></progress>
-              <input class="media-seek" type="range" min="0" max="1" step="1" disabled hidden />
+              <div class="media-track-slot">
+                <div class="media-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+                  <div class="media-progress-fill"></div>
+                </div>
+                <input class="media-seek" type="range" min="0" max="1" step="1" disabled hidden />
+              </div>
               <div class="media-times"><span class="media-position">—</span><span class="media-duration">—</span></div>
             </div>
             <div class="media-error" role="status"></div>
