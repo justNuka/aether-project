@@ -20,4 +20,4 @@ Status: implementation review only; Windows runtime, local build and performance
 
 Use matched release scenarios with settings closed, fixed widget layout, same machine and workload. Record native host and aggregate private working set, CPU, process/WebView count, dock presence/visibility/interaction and cleanup. Existing benchmark verification is widget-specific; do not describe the dock scenarios as verified until dock-specific instrumentation exists. Targets remain 20 MiB native, 100 MiB total and 0.5% mean CPU.
 
-No new dependency package or shell state mutation. The Windows Shell feature is enabled on the existing windows-sys dependency. No automatic app discovery, taskbar hiding, appbar, or running-window management in this slice.
+No new dependency package or shell state mutation. The Windows Shell and COM features are enabled on the existing windows-sys dependency. No automatic app discovery, taskbar hiding, appbar, or running-window management in this slice.
