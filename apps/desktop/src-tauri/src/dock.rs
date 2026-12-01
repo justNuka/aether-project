@@ -61,7 +61,11 @@ impl DockConfig {
             || !(50..=100).contains(&self.opacity)
             || self.items.len() > 2
             || (self.enabled && self.items.is_empty())
-            || self.items.iter().enumerate().any(|(i, item)| self.items[..i].contains(item))
+            || self
+                .items
+                .iter()
+                .enumerate()
+                .any(|(i, item)| self.items[..i].contains(item))
         {
             return Err("invalid dock configuration".into());
         }
@@ -135,7 +139,10 @@ fn write_config(path: &std::path::Path, config: &DockConfig) -> Result<(), Strin
     result.map_err(|error| error.to_string())
 }
 
-fn selected_monitor<'a>(config: &DockConfig, monitors: &'a [MonitorInfo]) -> Option<&'a MonitorInfo> {
+fn selected_monitor<'a>(
+    config: &DockConfig,
+    monitors: &'a [MonitorInfo],
+) -> Option<&'a MonitorInfo> {
     monitors
         .iter()
         .find(|monitor| monitor.device == config.monitor)
@@ -175,9 +182,16 @@ fn remove_window(state: &mut DockState) -> Result<(), String> {
     Ok(())
 }
 
-fn reconcile(app: &AppHandle, state: &mut DockState, monitors: &[MonitorInfo]) -> Result<(), String> {
+fn reconcile(
+    app: &AppHandle,
+    state: &mut DockState,
+    monitors: &[MonitorInfo],
+) -> Result<(), String> {
     remove_window(state)?;
-    let config = state.config.as_ref().ok_or("dock configuration not loaded")?;
+    let config = state
+        .config
+        .as_ref()
+        .ok_or("dock configuration not loaded")?;
     if !config.enabled || desktop::is_shutting_down() {
         return Ok(());
     }
@@ -217,7 +231,11 @@ fn reconcile(app: &AppHandle, state: &mut DockState, monitors: &[MonitorInfo]) -
     Ok(())
 }
 
-fn ensure_loaded(app: &AppHandle, state: &mut DockState, monitors: &[MonitorInfo]) -> Result<(), String> {
+fn ensure_loaded(
+    app: &AppHandle,
+    state: &mut DockState,
+    monitors: &[MonitorInfo],
+) -> Result<(), String> {
     if state.config.is_none() {
         state.config = Some(read_config(&config_path(app)?)?);
         state.error = reconcile(app, state, monitors).err();
@@ -231,10 +249,17 @@ fn snapshot(state: &DockState, monitors: Vec<MonitorInfo>) -> Result<DockSnapsho
             desktop::raw_handle(window).is_some_and(aether_windows::desktop_layer::is_owned_window)
         });
     Ok(DockSnapshot {
-        config: state.config.clone().ok_or("dock configuration not loaded")?,
+        config: state
+            .config
+            .clone()
+            .ok_or("dock configuration not loaded")?,
         monitors,
         active,
-        effective_monitor: active.then(|| state.effective_monitor.clone()).flatten(),
+        effective_monitor: if active {
+            state.effective_monitor.clone()
+        } else {
+            None
+        },
         error: state.error.clone(),
     })
 }
@@ -289,10 +314,14 @@ pub async fn launch_dock_item(
     let state = gate.0.try_lock().map_err(|_| "dock busy")?;
     if desktop::is_shutting_down()
         || state.effective_monitor.is_none()
-        || !state.config.as_ref().is_some_and(|config| config.enabled && config.items.contains(&item_id))
+        || !state
+            .config
+            .as_ref()
+            .is_some_and(|config| config.enabled && config.items.contains(&item_id))
         || !state.window.as_ref().is_some_and(|active| {
             active.label() == window.label()
-                && desktop::raw_handle(active).is_some_and(aether_windows::desktop_layer::is_owned_window)
+                && desktop::raw_handle(active)
+                    .is_some_and(aether_windows::desktop_layer::is_owned_window)
         })
     {
         return Err("inactive or unauthorized dock item".into());
@@ -387,6 +416,27 @@ mod tests {
     }
 
     #[test]
+    fn config_roundtrip_and_invalid_input_preservation() {
+        let root = std::env::temp_dir().join(format!(
+            "aether-dock-test-{}-{}",
+            std::process::id(),
+            NEXT_LABEL.fetch_add(1, Ordering::Relaxed)
+        ));
+        let path = root.join("dock.json");
+        let mut config = DockConfig::default();
+        assert_eq!(read_config(&path).unwrap(), config);
+        config.enabled = true;
+        config.items.reverse();
+        write_config(&path, &config).unwrap();
+        write_config(&path, &config).unwrap();
+        assert_eq!(read_config(&path).unwrap(), config);
+        fs::write(&path, b"invalid").unwrap();
+        assert!(read_config(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"invalid");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn missing_monitor_falls_back_to_primary() {
         let area = Bounds {
             x: 0,
@@ -406,7 +456,10 @@ mod tests {
             monitor: "missing".into(),
             ..DockConfig::default()
         };
-        assert_eq!(selected_monitor(&config, &monitors).unwrap().device, "primary");
+        assert_eq!(
+            selected_monitor(&config, &monitors).unwrap().device,
+            "primary"
+        );
         assert!(selected_monitor(&config, &[]).is_none());
     }
 }
