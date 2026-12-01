@@ -22,8 +22,8 @@ use windows::{
         Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE},
         Variant::{VARIANT, VT_BSTR, VT_R4, VT_R8, VariantClear},
         Wmi::{
-            IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY,
-            WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_FLAG_CONNECT_USE_MAX_WAIT, WbemLocator,
+            IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
+            WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WbemLocator,
         },
     },
     core::{BSTR, PCWSTR, w},
@@ -376,7 +376,10 @@ mod tests {
         assert!(!valid_sensor_id("remote"));
         assert!(!valid_sensor_id("/a\nb"));
         assert!(!valid_sensor_id(&format!("/{}", "x".repeat(256))));
-        assert_eq!(SensorKind::parse("Temperature"), Some(SensorKind::Temperature));
+        assert_eq!(
+            SensorKind::parse("Temperature"),
+            Some(SensorKind::Temperature)
+        );
         assert_eq!(SensorKind::parse("Control"), None);
     }
 

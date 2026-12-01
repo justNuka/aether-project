@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { WidgetConfig } from "./lib/native";
+import type { SensorReading, WidgetConfig } from "./lib/native";
+import { sensorDisplay } from "./lib/sensor-display";
 import { mediaMaxAgeMs, mediaProgressPercent, projectMediaPosition, validMediaTime } from "./lib/media-timeline";
 import "./widget.css";
 
-type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "storageView" | "storageDensity" | "storageVolume" | "mediaDensity" | "mediaControls" | "x" | "y" | "width" | "height">;
+type RenderMember = Pick<WidgetConfig, "id" | "kind" | "locale" | "opacity" | "color" | "hour24" | "seconds" | "date" | "metricStyle" | "temperatureSource" | "storageView" | "storageDensity" | "storageVolume" | "mediaDensity" | "mediaControls" | "sensorMax" | "x" | "y" | "width" | "height">;
 
 interface Surface {
   width: number;
@@ -44,6 +45,7 @@ interface StorageSample {
 interface IoReading {
   network?: NetworkSample | null;
   storage?: StorageSample | null;
+  sensor?: SensorReading | null;
 }
 
 interface MetricDelivery {
@@ -498,6 +500,7 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       const isTemperature = config.kind === "temperature";
       const isNetwork = config.kind === "network";
       const isStorage = config.kind === "storage";
+      const isSensor = config.kind === "sensor";
       const storageActivity = config.storageView === "activity";
       const storageCombined = isStorage && config.storageView === "combined";
       const secondLine = tile.querySelector<SVGPolylineElement>(".metric-line-secondary");
@@ -527,6 +530,7 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
         metric.dataset.storageCompact = "true";
       }
       const history: number[] = [];
+      let sensorKind: SensorReading["kind"] | undefined;
       let networkRevision: number | null | undefined;
       const traffic: [number, number][] = [];
       const fmt = new Intl.NumberFormat(config.locale, { maximumFractionDigits: 1 });
@@ -539,6 +543,12 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
         combinedUpdate?.(null);
         setText(value, "—");
         setText(detail, unavailable);
+        if (isSensor) {
+          setText(label, fr ? "Capteur matériel" : "Hardware sensor");
+          graph.toggleAttribute("hidden", true);
+          ring.hidden = true;
+          bar.hidden = true;
+        }
         traffic.length = 0;
         secondLine?.removeAttribute("points");
         if (config.metricStyle === "graph") {
@@ -583,6 +593,30 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
       receivers.set(config.id, (sample, io) => {
         window.clearTimeout(staleTimer);
         staleTimer = window.setTimeout(markUnavailable, 12000);
+        if (isSensor) {
+          const data = io?.sensor;
+          const display = data && sensorDisplay(data.kind, data.value, config.sensorMax);
+          const base = fr ? "Capteur matériel" : "Hardware sensor";
+          setText(label, data?.name || base);
+          if (!data || !display || display.level === null || data.value === null) {
+            markUnavailable();
+            graph.toggleAttribute("hidden", true);
+            ring.hidden = true;
+            bar.hidden = true;
+            return;
+          }
+          if (sensorKind !== data.kind) {
+            history.length = 0;
+            sensorKind = data.kind;
+          }
+          graph.toggleAttribute("hidden", config.metricStyle !== "graph");
+          ring.hidden = config.metricStyle !== "ring";
+          bar.hidden = config.metricStyle !== "bar";
+          setText(value, `${fmt.format(data.value)} ${display.unit}`);
+          setText(detail, `LibreHardwareMonitor · ${fr ? "Échelle" : "Scale"} 0–${fmt.format(display.max)} ${display.unit}`);
+          renderLevel(display.level);
+          return;
+        }
         if (isNetwork) {
           const data = io?.network;
           if (!data || !data.connected) {

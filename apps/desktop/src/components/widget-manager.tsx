@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { messages } from "@/lib/i18n";
 import {
-  getWidgets, saveWidgets, editWidgets, getIoSources, type IoSources, getMediaSources, type MediaSources, widgetColors, widgetKinds, metricStyles, temperatureSources,
+  getWidgets, saveWidgets, editWidgets, getIoSources, type IoSources, getMediaSources, type MediaSources, getSensorSources, type SensorSources, widgetColors, widgetKinds, metricStyles, temperatureSources,
   type MonitorInfo, type PreviewMode, type WidgetConfig, type WidgetKind, type WidgetLayout, type WidgetSnapshot,
 } from "@/lib/native";
 import { createWidget, fitWidget, maxWidgets, nextWidgetId, overviewBounds, resolveWidgetMonitor, placeNewWidget, applyLayoutPreset, layoutPresets, widgetLabel, normalizeWidgetName, storageSizePreset, mediaSizePreset, type LayoutPreset } from "@/lib/widget-layout";
@@ -100,7 +100,7 @@ function LayoutEditor({ widgets, monitors, selected, t, onSelect, onChange }: {
                     const label = widgetLabel(widget, t[widget.kind]);
                     const sample = widget.kind === "clock"
                       ? (widget.hour24 ? "23:42" : "11:42") + (widget.seconds ? ":08" : "") + (!widget.hour24 ? " PM" : "")
-                      : widget.kind === "media" ? "♪" : widget.kind === "temperature" ? "52 °C" : widget.kind === "network" ? "12 MiB/s" : widget.kind === "storage" ? "58%" : widget.kind === "cpu" ? "24%" : widget.kind === "gpu" ? "36%" : "41%";
+                      : widget.kind === "sensor" ? "—" : widget.kind === "media" ? "♪" : widget.kind === "temperature" ? "52 °C" : widget.kind === "network" ? "12 MiB/s" : widget.kind === "storage" ? "58%" : widget.kind === "cpu" ? "24%" : widget.kind === "gpu" ? "36%" : "41%";
                     return (
                       <div key={widget.id} data-widget-tile role="button" tabIndex={0} aria-pressed={active}
                         aria-label={label} title={`${label} · ${t.widgetDrag}`}
@@ -145,6 +145,9 @@ export function WidgetManager({ locale, t, connected }: Props) {
   const [mediaSources, setMediaSources] = useState<MediaSources | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  const [sensorSources, setSensorSources] = useState<SensorSources | null>(null);
+  const [sensorBusy, setSensorBusy] = useState(false);
+  const [sensorError, setSensorError] = useState(false);
   const [presetScreen, setPresetScreen] = useState<string | null>(null);
   const [presetNotice, setPresetNotice] = useState("");
   const [presetUndo, setPresetUndo] = useState<{ before: WidgetLayout; after: WidgetLayout } | null>(null);
@@ -192,6 +195,15 @@ export function WidgetManager({ locale, t, connected }: Props) {
     try { setIoSources(await getIoSources()); }
     catch { setIoError(true); }
     finally { setIoBusy(false); }
+  }
+
+  async function refreshSensorSources() {
+    if (sensorBusy) return;
+    setSensorBusy(true);
+    setSensorError(false);
+    try { setSensorSources(await getSensorSources()); }
+    catch { setSensorSources(null); setSensorError(true); }
+    finally { setSensorBusy(false); }
   }
 
   async function refreshMediaSources() {
@@ -345,7 +357,7 @@ export function WidgetManager({ locale, t, connected }: Props) {
                   <div key={kind} className="flex flex-col gap-2 rounded-xl border border-border p-3">
                     <p className="font-semibold">{t[kind]}</p>
                     <p className="flex-1 text-xs text-muted-foreground">{t[`${kind}Help`]}</p>
-                    <Button disabled={!primary || widgets.length >= limit} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : kind === "ram" ? "addRam" : kind === "gpu" ? "addGpu" : kind === "temperature" ? "addTemperature" : kind === "network" ? "addNetwork" : kind === "storage" ? "addStorage" : "addMedia"]}</Button>
+                    <Button disabled={!primary || widgets.length >= limit} onClick={() => add(kind)}>{t[kind === "clock" ? "addClock" : kind === "cpu" ? "addCpu" : kind === "ram" ? "addRam" : kind === "gpu" ? "addGpu" : kind === "temperature" ? "addTemperature" : kind === "network" ? "addNetwork" : kind === "storage" ? "addStorage" : kind === "media" ? "addMedia" : "addSensor"]}</Button>
                   </div>
                 ))}
               </div>
@@ -481,6 +493,31 @@ export function WidgetManager({ locale, t, connected }: Props) {
                     ))}
                   </div> : (
                     <div className="space-y-3">
+                      {widget.kind === "sensor" && (
+                        <div className="space-y-3">
+                          <p className="text-xs text-muted-foreground">{t.sensorProviderHelp}</p>
+                          <Button variant="outline" disabled={sensorBusy} onClick={() => void refreshSensorSources()}>{sensorBusy ? t.ioDiscovering : t.sensorRefresh}</Button>
+                          {sensorError && <p role="status" className="text-xs text-muted-foreground">{t.ioSourcesError}</p>}
+                          {sensorSources && !sensorSources.available && <p role="status" className="text-xs text-muted-foreground">{t.sensorUnavailable}</p>}
+                          {sensorSources?.available && sensorSources.sensors.length === 0 && <p className="text-xs text-muted-foreground">{t.sensorEmpty}</p>}
+                          <label className="block space-y-1 text-xs">{t.sensorChoice}
+                            <select className={inputClass} value={widget.sensorId ?? ""} onChange={(event) => change({ ...widget, sensorId: event.target.value })}>
+                              <option value="">{t.sensorChoose}</option>
+                              {widget.sensorId && !sensorSources?.sensors.some((item) => item.id === widget.sensorId) && <option value={widget.sensorId}>{widget.sensorId} · {t.savedIoSource}</option>}
+                              {sensorSources?.sensors.map((item) => <option key={item.id} value={item.id}>{item.name || item.kind} · {item.id}{item.value === null ? " · —" : ""}</option>)}
+                            </select>
+                          </label>
+                          <label className="block space-y-1 text-xs">{t.sensorScale}
+                            <input className={inputClass} type="number" min={1} max={100000} step={1} placeholder={t.sensorDefaultScale} value={widget.sensorMax ?? ""} onChange={(event) => {
+                              const raw = event.target.value;
+                              const value = Number(raw);
+                              if (!raw) change({ ...widget, sensorMax: null });
+                              else if (Number.isInteger(value) && value >= 1 && value <= 100000) change({ ...widget, sensorMax: value });
+                            }} />
+                            <span className="block text-muted-foreground">{t.sensorScaleHelp}</span>
+                          </label>
+                        </div>
+                      )}
                       {widget.kind === "media" && (
                         <div className="space-y-3">
                           <p className="text-xs text-muted-foreground">{t.mediaPrivacy}</p>
