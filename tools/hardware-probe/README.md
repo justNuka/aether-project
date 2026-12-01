@@ -1,6 +1,6 @@
 # Advanced sensor feasibility probe
 
-Experimental developer-only console program. It is not part of the Cargo/pnpm workspaces, Aether installer, runtime, or normal Windows CI. No background integration is implemented. The exact upstream NuGet version is pinned to 0.9.6. A .NET 8 SDK is required. The initial restore needs NuGet access; subsequent runs can use the local cache. Generate and review the transitive packages.lock.json before any future distribution or production integration; the current research environment has no .NET SDK, so the lockfile, build and execution are not yet verified.
+Experimental developer-only console program. It is not part of the Cargo/pnpm workspaces, Aether installer, runtime, or normal Windows CI. No background integration is implemented. The exact upstream NuGet version is pinned to 0.9.6. A .NET 10 SDK is required. The initial restore needs NuGet access; subsequent runs can use the local cache. Use the committed NuGet lockfile in locked mode. The maintainer successfully restored, built and ran the probe as a standard user; the advanced provider remains deferred because CPU readings were unusable. A full dependency security, license and redistribution review is still required before production integration.
 
 ## Safety and scope
 
@@ -12,7 +12,7 @@ From the repository root in PowerShell:
 
 ```powershell
 dotnet --list-sdks
-dotnet restore .\tools\hardware-probe\HardwareProbe.csproj
+dotnet restore .\tools\hardware-probe\HardwareProbe.csproj --locked-mode
 dotnet run --project .\tools\hardware-probe\HardwareProbe.csproj --no-restore -- --self-test
 dotnet run --project .\tools\hardware-probe\HardwareProbe.csproj --no-restore -- --cpu --gpu
 ```
@@ -23,7 +23,7 @@ If saving a result, build first to avoid build output mixing with the JSON:
 
 ```powershell
 dotnet build .\tools\hardware-probe\HardwareProbe.csproj -c Release --no-restore
-dotnet .\tools\hardware-probe\bin\Release\net8.0-windows\HardwareProbe.dll --cpu --gpu |
+dotnet .\tools\hardware-probe\bin\Release\net10.0-windows\HardwareProbe.dll --cpu --gpu |
     Set-Content -Encoding UTF8 .\hardware-probe-result.json
 ```
 
@@ -31,6 +31,6 @@ Review the output before sharing. It contains selected sensor labels, categories
 
 ## Exit and status
 
-Exit 0: valid report (complete, partial or unavailable); exit 1: provider or cleanup failure; exit 2: invalid arguments/non-Windows. Partial includes failed device operations or bounded traversal. Review status and missing values rather than using exit code alone. No fixture, build or actual sensor results are claimed until validated.
+Exit 0: valid report (complete, partial or unavailable); exit 1: provider or cleanup failure; exit 2: invalid arguments/non-Windows. Partial includes failed device operations or bounded traversal. Review status and missing values rather than using exit code alone. The reported Windows build and nine-check normalization self-test passed; see ADR 0019 for observed sensor values and their limitations. The probe is not part of a production release.
 
 See [ADR 0019](../../docs/adr/0019-advanced-hardware-provider.md).

@@ -239,7 +239,7 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
         if length < 2 || at.checked_add(length)? > bytes.len() {
             return None;
         }
-        if matches!(marker, 0xc0 | 0xc1 | 0xc2) && length >= 8 {
+        if matches!(marker, 0xc0..=0xc2) && length >= 8 {
             let h = u32::from(u16::from_be_bytes(
                 bytes.get(at + 3..at + 5)?.try_into().ok()?,
             ));

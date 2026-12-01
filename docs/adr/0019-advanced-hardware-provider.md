@@ -1,6 +1,6 @@
 # ADR 0019 — Advanced hardware sensors: isolated feasibility probe
 
-Status: Proposed; defer production integration until capability, licensing, privilege and lifecycle gates are satisfied.
+Status: Accepted decision to defer production integration; manual feasibility probe retained. Reopen when capability, licensing, privilege and lifecycle gates can be satisfied.
 
 ## Context and sources
 
@@ -22,7 +22,7 @@ Upstream's legacy WMI interface is not dependable across recent releases (v0.9.5
 
 Start with a standalone manually invoked CPU/GPU diagnostic using the exact upstream NuGet version, not a shipped companion. It only uses Open/Update/Close and read-only sensor properties at the API boundary, no control setters or provider installation. The underlying library can access hardware/driver/registers, wake devices or conflict with other monitors, so it is not guaranteed harmless. Additional motherboard/storage groups require explicit flags. Do not request or grant admin, install a driver or bypass endpoint protection through Aether. Managed device testing requires policy approval.
 
-The probe returns bounded typed observations including nullable values and units, no raw device identifiers, hardware report, serial fields, network service or history. Warm up once, then take one snapshot. Do not map all temperature sensors to CPU package or conflate physical storage with logical volumes. No runtime configuration, permissions, workers, UI widgets or dependencies added to the main product. The probe is a source-only .NET project outside existing workspaces, with a pinned direct package and requested restore lockfile; the actual transitive lockfile must be generated and reviewed (not available in this environment). Do not distribute it as a released artifact or integrate it into the core CI until this is done.
+The probe returns bounded typed observations including nullable values and units, no raw device identifiers, hardware report, serial fields, network service or history. Warm up once, then take one snapshot. Do not map all temperature sensors to CPU package or conflate physical storage with logical volumes. No runtime configuration, permissions, workers, UI widgets or dependencies added to the main product. The probe is a source-only .NET project outside existing workspaces, with a pinned direct package and a committed NuGet lockfile targeting net10.0-windows7.0 (27 resolved entries including LibreHardwareMonitorLib 0.9.6). The lockfile has been inspected for the target and direct pin; a dependency security, license and redistribution review remains outstanding. Do not distribute it as a released artifact or integrate it into the core CI until this is done.
 
 ## Production integration gates
 
@@ -36,7 +36,20 @@ Decision: do not make advanced hardware provider support a blocker for the Dock.
 
 ## Validation state
 
-Source/API inspection completed. .NET SDK, Windows runtime and actual sensor access are unavailable in the research environment. Probe compilation, self-test, dependency restore/lock, hardware results and overhead are unverified. No new compatibility or performance claims.
+Source/API inspection completed. The maintainer subsequently restored, built and executed the probe on Windows as a standard user. The reported normalization self-test passed all nine checks. The SDK target was updated to .NET 10 and a generated lockfile was committed on dev (dc05e1cab5144dc43b54225fb2c76c5a8f95a414). No independent execution or full dependency audit performed.
+
+### Standard-user observations — 2026-11-30
+
+| Scenario | Devices | Readings | Elapsed ms | Report status |
+| --- | ---: | ---: | ---: | --- |
+| CPU + GPU | 3 | 52 | 1657 | complete |
+| CPU + GPU + storage + motherboard | 4 | 52 | 1847 | complete |
+
+Both snapshots were non-elevated, not truncated, and reported zero failed device operations. Both contain 36 CPU readings (20 zero, eight null, eight nonzero identical VID values of 1.55 V) and 16 AMD GPU readings (15 nonzero and one zero fan RPM). CPU Tctl/Tdie, package power and average/effective clocks returned zero; individual non-effective clocks returned null. No CCD temperatures. These values do not establish usable CPU telemetry, despite successful API calls. Driver/access/initialization limitations are plausible; exact cause not demonstrated. Do not reinterpret the reported VID as measured supply voltage or the zeroes as valid CPU temperatures or package power.
+
+One AMD adapter reported 600 MHz core, 3000 MHz memory and 63 C VR SoC temperature; the other reported 240–266 MHz core, 2505 MHz memory, 42 C core, 48 C hot spot, 64 C memory, 54–56 W package and zero fan RPM. These are plausible observations, not independently validated; adapter identities are not established by ordinal alone. The extra groups produced no additional exported readings in the probe's selected sensor types. This does not prove that storage devices or motherboard sensors are universally inaccessible. The report excludes several sensor types, and no stable device identities are exported.
+
+Decision following the results: defer the production companion and advanced sensor widgets. Do not install drivers or elevate solely to obtain these readings. The primary CPU-temperature goal was not met, and no measured runtime cost or approved distribution design exists. Keep the manually invoked probe for future research, with native providers unchanged. No raw device inventory or personal machine paths committed.
 
 References (pinned version where applicable):
 - https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6

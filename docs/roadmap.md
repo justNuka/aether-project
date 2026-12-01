@@ -1,26 +1,26 @@
 # Roadmap
 
-Proposed milestone sequence; not release promises or delivery dates. Each milestone must be testable and leave Windows in a safe state.
+Development milestones; not public release promises or delivery dates. Each milestone must be testable and leave Windows in a safe state.
 
-| Milestone | Scope | Exit criteria |
+| Milestone | State | Scope / remaining gates |
 | --- | --- | --- |
-| 0.0.1 Foundation | Documentation, license decision, minimal Cargo/pnpm/Tauri workspace, React settings shell, CI | Windows dev run and build; lint/tests; documented setup |
-| 0.1.0 Desktop engine | Tray lifecycle, monitor enumeration, transparent experimental surface, configuration | Mixed DPI, hotplug, exit and crash tests; native shell unchanged |
-| 0.2.0 Widgets | Clock catalog, persistent per-monitor layout and visual editor first; direct editing and CPU/RAM/media follow | Enable/disable cleanup; benchmark first widget and multiple widgets |
-| 0.2.1 Performance | Release/recreate settings WebView, process-tree benchmarks, grouped rendering, foreground events, verified diagnostics and bounded 20-widget capacity | Tray lifecycle, settings persistence, verified six-widget baseline and scaling/functional acceptance |
-| 0.2.2 Widget expansion | GPU/thermal telemetry, network, storage, media; optional advanced sensor feasibility review (ADR 0019) | Capability detection, permission/privacy checks, measured native overhead; advanced provider not a release blocker |
-| 0.3.0 Dock | Launchers, open windows, activation, optional reserved area | No native taskbar replacement until recovery verified |
-| 0.4.0 Desktop icons | Import shortcuts, custom layout and virtual folders | No file moves/deletions by default; explicit and reversible native visibility changes |
-| 0.5.0 Dynamic surface | Music, volume, then permissioned notifications | Keyboard accessibility, fullscreen behavior, privacy tests |
-| 0.6.0 Themes/profiles | Local theme schema, per-monitor layouts, import/export | Validation, migration and untrusted content handling |
-| 0.7.0 Extensions | Data-only widget/theme format, SDK design | Reviewed threat model and explicit capabilities before any executable extension |
-| 1.0.0 Stable | Installation, upgrade, recovery, accessibility, benchmarks | Defined support matrix, signed release strategy, uninstall/recovery verified |
+| 0.0.1 Foundation | Prototype implemented | Workspace, settings, documentation and CI. License decision still pending. |
+| 0.1.x Desktop engine | Prototype implemented | Tray, monitor enumeration, independent overlay; broader topology, sleep and crash acceptance pending. |
+| 0.2.0 Widgets | Implemented | Persistent layouts, clock/CPU/RAM, direct editing. |
+| 0.2.1 Performance | Implemented and measured | Grouped rendering, settings lifetime, verified benchmarks, 20 configured widgets. Aggregate budget exceptions documented. |
+| 0.2.2 Widget expansion | Feature scope closed | Eight native widget kinds, storage layouts, media controls, reported targeted acceptance. CI closeout and compatibility gates remain. Advanced provider deferred per ADR 0019. |
+| 0.3.0 Dock | Next | Independent opt-in launcher, window inventory and activation; optional reserved area only after separate review. |
+| 0.4.0 Desktop icons | Planned | Import shortcuts, custom layout, virtual folders. No default file moves/deletions. |
+| 0.5.0 Dynamic surface | Planned | Media reuse, volume and permissioned notifications; accessibility, fullscreen and privacy. |
+| 0.6.0 Themes/profiles | Planned | Local data-only themes, per-monitor layouts, safe import/export. |
+| 0.7.0 Extensions | Planned | Reviewed permission model before executable extensions. |
+| 1.0.0 Stable | Planned | Support matrix, signed installer/update strategy, recovery and uninstall. |
 
 ## Next concrete steps
 
-1. Select an open-source license and verify the product name before distribution.
-2. Validate the initial workspace and commit resolved lockfiles; complete Windows CI.
-3. Validate the clock widget lifecycle, layout persistence, multi-monitor placement and the independent overlay on Windows; automate display change events after the initial manual tests.
-4. Measure the complete process tree with settings shown/hidden and preview enabled/disabled before adding widgets.
+1. Complete the 0.2.2 closeout CI; retain the documented performance budgets and test limitations. No public release until license and distribution decisions are made.
+2. Start the dock with a small independently disableable launcher slice as proposed in [ADR 0020](adr/0020-independent-dock.md). Native taskbar remains intact.
+3. Add running-window inventory and activation after the launcher lifecycle is accepted; validate multiple displays and fullscreen separately.
+4. Address deferred optimization and advanced hardware provider only with a measured benefit and reviewed safety/permission design.
 
-Revisit milestones after technical spikes; create issues for independently testable work.
+See [changelog](../CHANGELOG.md) for completed development scope. Revisit milestones after technical spikes; create independently testable work.
