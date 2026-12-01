@@ -11,6 +11,9 @@ fn main() {
             "save_widgets",
             "edit_widgets",
             "drag_widget",
+            "get_dock",
+            "save_dock",
+            "launch_dock_item",
         ]));
     tauri_build::try_build(attributes).expect("failed to run Tauri build script");
 }

@@ -2,6 +2,12 @@
 
 Changes are recorded by development milestone. These entries are not public release announcements, Git tags, installer availability or claims of general Windows compatibility. The repository is still pre-alpha and the license decision is pending.
 
+## 0.3.0 — Custom dock (development milestone, in progress)
+
+- Independent opt-in launcher surface, separate versioned local configuration, display selection, order and opacity.
+- Fixed Explorer and Windows Settings actions with a dock-only IPC capability and live caller/item validation.
+- Runtime acceptance, benchmark verification, installed-app catalog and running-window integration remain pending. No public release.
+
 ## 0.2.2 — Widget expansion (development milestone)
 
 ### Added
@@ -19,7 +25,7 @@ Changes are recorded by development milestone. These entries are not public rele
 - Reported targeted checks: GPU/thermal 11 passed and one source unavailable on the Ryzen test configuration; thermal-zone reading observed separately on an Intel laptop. Network/storage 13 passed and auto selection failed, followed by nine confirmed corrective checks and one untested multi-interface switch. Media initial acceptance 17 passed and one untested previous/next item; responsiveness 11/11 and layout polish 7/7 passed on reported configurations.
 - Verified ten-widget passive-media laptop reference: one native surface, 125.932 MiB mean total private working set, 9.367 MiB native host, 0.266% mean CPU. The 100 MiB aggregate target is not met for that scenario. Preserve original budgets; further optimization deferred. See [performance references](docs/performance.md).
 - Advanced CPU sensor provider deferred: standard-user probe completed, but CPU temperature, power and clocks were not usable. GPU values are plausible, not independently validated. See [ADR 0019](docs/adr/0019-advanced-hardware-provider.md).
-- Full compatibility, CI on the closeout commit, installer, license, distribution, automatic topology handling and crash/sleep/fullscreen acceptance remain separate gates. No public binary release or version tag created.
+- Closeout PR CI passed (run 46534623626). Full compatibility, installer, license, distribution, automatic topology handling and crash/sleep/fullscreen acceptance remain separate gates. No public binary release or version tag created.
 
 ## 0.2.1 — Widget engine performance and layout
 

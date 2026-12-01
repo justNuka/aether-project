@@ -21,6 +21,7 @@ export default defineConfig({
       input: {
         settings: fileURLToPath(new URL("./index.html", import.meta.url)),
         widget: fileURLToPath(new URL("./widget.html", import.meta.url)),
+        dock: fileURLToPath(new URL("./dock.html", import.meta.url)),
       },
     },
   },
