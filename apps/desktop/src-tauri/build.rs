@@ -7,6 +7,7 @@ fn main() {
             "get_widgets",
             "get_io_sources",
             "get_media_sources",
+            "get_sensor_sources",
             "control_media",
             "save_widgets",
             "edit_widgets",

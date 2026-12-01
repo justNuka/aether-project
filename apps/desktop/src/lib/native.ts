@@ -64,7 +64,7 @@ export function setPreviewSurface(enabled: boolean, mode: PreviewMode): Promise<
 export const widgetColors = ["violet", "blue", "green", "neutral"] as const;
 export type WidgetColor = (typeof widgetColors)[number];
 
-export const widgetKinds = ["clock", "cpu", "ram", "gpu", "temperature", "network", "storage", "media"] as const;
+export const widgetKinds = ["clock", "cpu", "ram", "gpu", "temperature", "network", "storage", "media", "sensor"] as const;
 export type WidgetKind = (typeof widgetKinds)[number];
 export const metricStyles = ["graph", "ring", "bar"] as const;
 export type MetricStyle = (typeof metricStyles)[number];
@@ -98,6 +98,8 @@ export interface WidgetConfig {
   mediaSource?: string;
   mediaDensity?: "compact" | "expanded";
   mediaControls?: boolean;
+  sensorId?: string;
+  sensorMax?: number | null;
 }
 
 export interface WidgetLayout {
@@ -162,4 +164,21 @@ export interface MediaSources {
 
 export function getMediaSources(): Promise<MediaSources> {
   return invoke<MediaSources>("get_media_sources");
+}
+
+export type SensorKind = "temperature" | "clock" | "power" | "fan" | "voltage" | "load";
+
+export interface SensorReading {
+  name: string;
+  kind: SensorKind;
+  value: number | null;
+}
+
+export interface SensorSources {
+  available: boolean;
+  sensors: (SensorReading & { id: string })[];
+}
+
+export function getSensorSources(): Promise<SensorSources> {
+  return invoke<SensorSources>("get_sensor_sources");
 }

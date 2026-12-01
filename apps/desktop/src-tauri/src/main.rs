@@ -46,6 +46,7 @@ fn main() {
             widgets::get_widgets,
             widgets::get_io_sources,
             widgets::get_media_sources,
+            widgets::get_sensor_sources,
             widgets::control_media,
             widgets::save_widgets,
             widgets::edit_widgets,

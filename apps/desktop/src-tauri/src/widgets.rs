@@ -18,6 +18,7 @@ use aether_windows::{
     io_metrics::{IoReader, IoSources},
     media::{MediaAction, MediaReader, MediaSample, MediaSnapshot, MediaSources, MediaTarget},
     metrics::SystemSampler,
+    sensors::{SensorReader, SensorSources},
 };
 use serde::Serialize;
 use tauri::{
@@ -94,6 +95,8 @@ struct WidgetState {
     generation: u64,
     media: Option<MediaReader>,
     media_targets: Vec<MediaTarget>,
+    sensors: Option<SensorReader>,
+    sensor_seconds: Option<u8>,
 }
 
 #[derive(Default)]
@@ -271,6 +274,7 @@ fn build_widget(app: &AppHandle, plan: &SurfacePlan) -> Result<WebviewWindow, St
                 "storageDensity": config.storage_density,
                 "mediaDensity": config.media_density,
                 "mediaControls": interactive,
+                "sensorMax": config.sensor_max,
                 "storageVolume": config.storage_volume.as_deref().unwrap_or("C:"),
                 "x": i64::from(member_bounds.x) - i64::from(placement.x),
                 "y": i64::from(member_bounds.y) - i64::from(placement.y),
@@ -348,6 +352,8 @@ fn reconcile(app: &AppHandle, state: &mut WidgetState, monitors: &[MonitorInfo])
     // Invalidate queued commands before changing renderer authorization.
     state.media = None;
     state.media_targets.clear();
+    state.sensors = None;
+    state.sensor_seconds = None;
     let previous_errors = std::mem::take(&mut state.errors);
     let mut members = Vec::new();
     for config in state.layout.widgets.iter().filter(|config| config.enabled) {
@@ -645,6 +651,24 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                 });
             }
             let media_snapshot = state.media.as_ref().and_then(MediaReader::latest);
+            let sensor_seconds = state
+                .running
+                .iter()
+                .filter(|(id, _)| !errors.contains_key(*id))
+                .flat_map(|(_, running)| &running.plan.members)
+                .filter(|member| member.config.kind == WidgetKind::Sensor)
+                .map(|member| member.config.refresh_seconds)
+                .min();
+            if state.sensor_seconds != sensor_seconds {
+                state.sensors = None;
+                state.sensor_seconds = sensor_seconds;
+            }
+            if state.sensors.is_none()
+                && let Some(seconds) = sensor_seconds
+            {
+                state.sensors = SensorReader::start(Duration::from_secs(u64::from(seconds)));
+            }
+            let sensor_snapshot = state.sensors.as_ref().and_then(SensorReader::latest);
             let wants_metrics = state.running.iter().any(|(id, running)| {
                 !errors.contains_key(id)
                     && running.plan.members.iter().any(|member| {
@@ -767,6 +791,15 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
                                 continue;
                             }
                             match config.kind {
+                                WidgetKind::Sensor => {
+                                    let reading = sensor_snapshot
+                                        .as_ref()
+                                        .and_then(|sample| sample.reading(&config.sensor_id));
+                                    io_values.insert(
+                                        config.id,
+                                        serde_json::json!({ "sensor": reading }),
+                                    );
+                                }
                                 WidgetKind::Network => {
                                     let reading = io_sample.as_ref().and_then(|sample| {
                                         sample.network(&config.network_interface)
@@ -867,6 +900,8 @@ fn start_watch(app: &AppHandle, state: &mut WidgetState) {
             {
                 state.media = None;
                 state.media_targets.clear();
+                state.sensors = None;
+                state.sensor_seconds = None;
                 break;
             }
         }
@@ -927,6 +962,19 @@ pub async fn get_io_sources() -> Result<IoSources, String> {
     })
     .await
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn get_sensor_sources(gate: State<'_, WidgetGate>) -> Result<SensorSources, String> {
+    let state = gate.0.try_lock().map_err(|_| "widget engine busy")?;
+    if desktop::is_shutting_down() {
+        return Err("application is shutting down".into());
+    }
+    Ok(state
+        .sensors
+        .as_ref()
+        .and_then(SensorReader::latest)
+        .map_or_else(SensorSources::default, |snapshot| (*snapshot).clone()))
 }
 
 #[tauri::command]
@@ -1205,6 +1253,8 @@ pub fn shutdown(app: &AppHandle) {
     state.generation = state.generation.wrapping_add(1);
     state.media = None;
     state.media_targets.clear();
+    state.sensors = None;
+    state.sensor_seconds = None;
     for widget in state.running.values() {
         if let Err(error) = destroy_widget(widget) {
             eprintln!("widget shutdown failed: {error}");

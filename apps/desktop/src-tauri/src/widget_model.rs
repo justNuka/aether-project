@@ -4,6 +4,7 @@ use aether_windows::{
     MonitorInfo,
     io_metrics::{valid_interface_id, valid_volume},
     media::valid_source,
+    sensors::valid_sensor_id,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +26,7 @@ pub enum WidgetKind {
     Network,
     Storage,
     Media,
+    Sensor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +145,10 @@ pub struct WidgetConfig {
     pub media_density: StorageDensity,
     #[serde(default, skip_serializing_if = "is_false")]
     pub media_controls: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sensor_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor_max: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +190,8 @@ impl WidgetLayout {
                 || !matches!(widget.refresh_seconds, 1 | 2 | 5)
                 || !valid_interface_id(&widget.network_interface)
                 || !valid_source(&widget.media_source)
+                || !valid_sensor_id(&widget.sensor_id)
+                || widget.sensor_max.is_some_and(|max| !(1..=100_000).contains(&max))
                 || (widget.media_controls && widget.kind != WidgetKind::Media)
                 || widget
                     .storage_volume
@@ -408,7 +416,35 @@ mod tests {
             media_source: String::new(),
             media_density: StorageDensity::Expanded,
             media_controls: false,
+            sensor_id: String::new(),
+            sensor_max: None,
         }
+    }
+
+    #[test]
+    fn sensor_selection_is_optional_and_validated() {
+        let mut widget = clock();
+        let old = serde_json::to_value(&widget).unwrap();
+        assert!(old.get("sensorId").is_none());
+        assert!(old.get("sensorMax").is_none());
+        widget.kind = WidgetKind::Sensor;
+        widget.sensor_id = "/amdcpu/0/temperature/2".into();
+        widget.sensor_max = Some(120);
+        let mut layout = WidgetLayout {
+            widgets: vec![widget],
+            ..WidgetLayout::default()
+        };
+        assert!(layout.validate().is_ok());
+        let json = serde_json::to_vec(&layout).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<WidgetLayout>(&json).unwrap(),
+            layout
+        );
+        layout.widgets[0].sensor_max = Some(0);
+        assert!(layout.validate().is_err());
+        layout.widgets[0].sensor_max = None;
+        layout.widgets[0].sensor_id = "remote".into();
+        assert!(layout.validate().is_err());
     }
 
     #[test]
