@@ -57,6 +57,17 @@ impl SensorKind {
         }
     }
 
+    fn unit(self) -> &'static str {
+        match self {
+            Self::Temperature => "°C",
+            Self::Clock => "MHz",
+            Self::Power => "W",
+            Self::Fan => "RPM",
+            Self::Voltage => "V",
+            Self::Load => "%",
+        }
+    }
+
     fn accepts(self, value: f64) -> bool {
         value.is_finite()
             && match self {
@@ -105,8 +116,34 @@ impl SensorSources {
     }
 }
 
-// The upstream endpoint returns a nested JSON tree with raw values in
-// native units. Never parse formatted/localized values or follow ImageURL.
+// Newer providers use numbers. The 0.9.6 tag emits RawValue as a
+// fixed-decimal, culture-dependent string with a native-unit suffix.
+// Accept exactly that representation, not the separately formatted Value
+// field (which may be Fahrenheit or otherwise converted).
+fn raw_value(kind: SensorKind, value: &Value) -> Option<f64> {
+    let value = if let Some(number) = value.as_f64() {
+        number
+    } else {
+        let raw = value.as_str()?;
+        if raw.len() > 64 {
+            return None;
+        }
+        let number = raw.trim().strip_suffix(kind.unit())?.trim();
+        if number.is_empty()
+            || !number
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'-' | b'.' | b','))
+            || number.bytes().filter(|byte| matches!(byte, b'.' | b',')).count() > 1
+        {
+            return None;
+        }
+        number.replace(',', ".").parse::<f64>().ok()?
+    };
+    kind.accepts(value).then_some(value)
+}
+
+// The upstream endpoint returns a nested JSON tree. Ignore ImageURL,
+// host name, formatted values, and all unsupported fields.
 fn parse_inventory(body: &[u8]) -> Option<SensorSources> {
     if body.len() > MAX_BODY {
         return None;
@@ -145,12 +182,7 @@ fn parse_inventory(body: &[u8]) -> Option<SensorSources> {
                 .filter(|ch| !ch.is_control())
                 .take(128)
                 .collect();
-            // Null, missing, string "NaN"/"Infinity" and formatted text
-            // remain unavailable. A real numerical zero is valid.
-            let value = node
-                .get("RawValue")
-                .and_then(Value::as_f64)
-                .filter(|value| kind.accepts(*value));
+            let value = node.get("RawValue").and_then(|value| raw_value(kind, value));
             let row = SensorChoice {
                 id: id.to_owned(),
                 reading: SensorReading { name, kind, value },
@@ -263,7 +295,7 @@ fn query(stop: &AtomicBool) -> Option<SensorSources> {
         }
     };
     let length = response_length(&data[..header_end])?;
-    let body = &mut data.split_off(header_end);
+    let mut body = data.split_off(header_end);
     if body.len() > length {
         return None;
     }
@@ -275,7 +307,7 @@ fn query(stop: &AtomicBool) -> Option<SensorSources> {
         }
         body.extend_from_slice(&buffer[..count]);
     }
-    parse_inventory(body)
+    parse_inventory(&body)
 }
 
 static COLLECTING: AtomicBool = AtomicBool::new(false);
@@ -319,11 +351,7 @@ impl SensorReader {
                 while !cancelled.load(Ordering::Acquire) {
                     let started = Instant::now();
                     let sample = query(&cancelled);
-                    let wait = if sample.is_some() {
-                        interval
-                    } else {
-                        RETRY
-                    };
+                    let wait = if sample.is_some() { interval } else { RETRY };
                     if let Ok(mut output) = output.lock() {
                         *output = Some((started, Arc::new(sample.unwrap_or_default())));
                     }
@@ -386,6 +414,36 @@ mod tests {
         assert_eq!(inventory.reading("/gpu/0/fan/0").unwrap().value, Some(0.0));
         assert_eq!(inventory.reading("/gpu/0/power/0").unwrap().value, None);
         assert!(parse_inventory(b"{}").is_none());
+    }
+
+    #[test]
+    fn accepts_stable_provider_native_units_and_decimal_separators() {
+        assert_eq!(
+            raw_value(SensorKind::Temperature, &serde_json::json!("55,5 °C")),
+            Some(55.5)
+        );
+        assert_eq!(
+            raw_value(SensorKind::Voltage, &serde_json::json!("1.125 V")),
+            Some(1.125)
+        );
+        assert_eq!(
+            raw_value(SensorKind::Fan, &serde_json::json!("0 RPM")),
+            Some(0.0)
+        );
+        assert_eq!(raw_value(SensorKind::Temperature, &serde_json::json!("132 °F")), None);
+        assert_eq!(raw_value(SensorKind::Temperature, &serde_json::json!(" °C")), None);
+        assert_eq!(raw_value(SensorKind::Power, &serde_json::json!("1,234.5 W")), None);
+        assert_eq!(raw_value(SensorKind::Power, &serde_json::json!("NaN W")), None);
+    }
+
+    #[test]
+    fn duplicate_ids_are_not_selectable() {
+        let body = br#"{"Text":"Sensor","Children":[
+            {"SensorId":"/cpu/0/temperature/0","Type":"Temperature","RawValue":50},
+            {"SensorId":"/cpu/0/temperature/0","Type":"Temperature","RawValue":60}
+        ]}"#;
+        let inventory = parse_inventory(body).unwrap();
+        assert!(inventory.sensors.is_empty());
     }
 
     #[test]

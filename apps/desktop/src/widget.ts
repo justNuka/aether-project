@@ -612,7 +612,8 @@ function mount(config: RenderMember, tile: HTMLElement, editing: boolean) {
           graph.toggleAttribute("hidden", config.metricStyle !== "graph");
           ring.hidden = config.metricStyle !== "ring";
           bar.hidden = config.metricStyle !== "bar";
-          setText(value, `${fmt.format(data.value)} ${display.unit}`);
+          const formatted = data.kind === "voltage" ? new Intl.NumberFormat(config.locale, { maximumFractionDigits: 3 }).format(data.value) : fmt.format(data.value);
+          setText(value, `${formatted} ${display.unit}`);
           setText(detail, `LibreHardwareMonitor · ${fr ? "Échelle" : "Scale"} 0–${fmt.format(display.max)} ${display.unit}`);
           renderLevel(display.level);
           return;
