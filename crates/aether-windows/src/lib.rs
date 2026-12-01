@@ -62,6 +62,9 @@ pub mod metrics;
 pub mod hardware;
 
 #[cfg(windows)]
+pub mod sensors;
+
+#[cfg(windows)]
 pub mod io_metrics;
 
 #[cfg(windows)]
