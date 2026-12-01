@@ -1,8 +1,10 @@
 //! Optional read-only client of an independently running LibreHardwareMonitor.
-//! No drivers, elevation, process launch, network endpoints or WMI methods.
+//! Fixed loopback HTTP GET only; no drivers, elevation or process launch.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::{Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -12,25 +14,14 @@ use std::{
 };
 
 use serde::Serialize;
-use windows::{
-    Win32::System::{
-        Com::{
-            CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-            CoSetProxyBlanket, CoUninitialize, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
-            RPC_C_IMP_LEVEL_IMPERSONATE,
-        },
-        Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE},
-        Variant::{VARIANT, VT_BSTR, VT_R4, VT_R8, VariantClear},
-        Wmi::{
-            IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
-            WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WbemLocator,
-        },
-    },
-    core::{BSTR, PCWSTR, w},
-};
+use serde_json::Value;
 
+const MAX_NODES: usize = 4096;
+const MAX_DEPTH: usize = 24;
 const MAX_ROWS: usize = 1024;
-const BATCH: usize = 16;
+const MAX_HEADER: usize = 16 * 1024;
+const MAX_BODY: usize = 2 * 1024 * 1024;
+const PORT: u16 = 8085;
 const QUERY_BUDGET: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(10);
 
@@ -114,165 +105,69 @@ impl SensorSources {
     }
 }
 
-struct Apartment;
-impl Apartment {
-    fn new() -> Option<Self> {
-        // SAFETY: fresh dedicated worker, balanced initialization on this thread.
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()? };
-        Some(Self)
-    }
-}
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        // SAFETY: matching successful CoInitializeEx on the same thread.
-        unsafe { CoUninitialize() };
-    }
-}
-
-struct Property(VARIANT);
-impl Property {
-    fn read(object: &IWbemClassObject, name: PCWSTR) -> Option<Self> {
-        let mut property = Self(VARIANT::default());
-        // SAFETY: valid COM object, fixed property name, initialized output;
-        // the guard clears any returned VARIANT on every exit path.
-        unsafe { object.Get(name, 0, &mut property.0, None, None).ok()? };
-        Some(property)
-    }
-
-    fn string(&self) -> Option<String> {
-        // SAFETY: access only the union arm matching the provider's VARTYPE.
-        // Borrow the BSTR; ownership remains with VariantClear.
-        unsafe {
-            let value = &self.0.Anonymous.Anonymous;
-            if value.vt != VT_BSTR {
-                return None;
-            }
-            let text = &value.Anonymous.bstrVal;
-            if text.len() > 1024 {
-                return None;
-            }
-            Some(text.to_string())
-        }
-    }
-
-    fn number(&self) -> Option<f64> {
-        // SAFETY: only exact, non-byref floating-point VARTYPEs accepted.
-        // VT_NULL/EMPTY and unsupported types are not coerced into zero.
-        unsafe {
-            let value = &self.0.Anonymous.Anonymous;
-            match value.vt {
-                VT_R4 => Some(f64::from(value.Anonymous.fltVal)),
-                VT_R8 => Some(value.Anonymous.dblVal),
-                _ => None,
-            }
-        }
-    }
-}
-impl Drop for Property {
-    fn drop(&mut self) {
-        // SAFETY: owns an initialized VARIANT; clear once.
-        let _ = unsafe { VariantClear(&mut self.0) };
-    }
-}
-
-fn connect() -> Option<IWbemServices> {
-    // SAFETY: COM initialized on the owning worker. Fixed local namespace,
-    // default credentials, no remote server or process-wide security changes.
-    unsafe {
-        let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).ok()?;
-        let empty = BSTR::new();
-        let service = locator
-            .ConnectServer(
-                &BSTR::from("root\\LibreHardwareMonitor"),
-                &empty,
-                &empty,
-                &empty,
-                WBEM_FLAG_CONNECT_USE_MAX_WAIT.0,
-                &empty,
-                None,
-            )
-            .ok()?;
-        CoSetProxyBlanket(
-            &service,
-            RPC_C_AUTHN_WINNT,
-            RPC_C_AUTHZ_NONE,
-            None,
-            RPC_C_AUTHN_LEVEL_CALL,
-            RPC_C_IMP_LEVEL_IMPERSONATE,
-            None,
-            EOAC_NONE,
-        )
-        .ok()?;
-        Some(service)
-    }
-}
-
-fn parse_row(object: &IWbemClassObject) -> Option<SensorChoice> {
-    let id = Property::read(object, w!("Identifier"))?.string()?;
-    if id.is_empty() || !valid_sensor_id(&id) {
+// The upstream endpoint returns a nested JSON tree with raw values in
+// native units. Never parse formatted/localized values or follow ImageURL.
+fn parse_inventory(body: &[u8]) -> Option<SensorSources> {
+    if body.len() > MAX_BODY {
         return None;
     }
-    let kind = SensorKind::parse(&Property::read(object, w!("SensorType"))?.string()?)?;
-    let raw = Property::read(object, w!("Name"))?.string()?;
-    let name: String = raw.chars().filter(|ch| !ch.is_control()).take(128).collect();
-    let value = Property::read(object, w!("Value"))
-        .and_then(|property| property.number())
-        .filter(|value| kind.accepts(*value));
-    Some(SensorChoice {
-        id,
-        reading: SensorReading { name, kind, value },
-    })
-}
-
-fn query(service: &IWbemServices, stop: &AtomicBool) -> Option<SensorSources> {
-    // SAFETY: constant read-only query on the local namespace; no interpolation
-    // of persisted IDs and no method execution or object mutation.
-    let enumerator = unsafe {
-        service.ExecQuery(
-            &BSTR::from("WQL"),
-            &BSTR::from("SELECT Identifier, Name, SensorType, Value FROM Sensor"),
-            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
-            None,
-        )
+    let root: Value = serde_json::from_slice(body).ok()?;
+    if root.get("Text")?.as_str()? != "Sensor" {
+        return None;
     }
-    .ok()?;
-    let started = Instant::now();
-    let mut count = 0;
+    let children = root.get("Children")?.as_array()?;
+    let mut stack: Vec<_> = children.iter().map(|node| (node, 1usize)).collect();
+    if stack.len() > MAX_NODES {
+        return None;
+    }
+    let mut visited = 0;
     let mut rows = BTreeMap::new();
     let mut duplicates = BTreeSet::new();
-    loop {
-        if stop.load(Ordering::Acquire) || started.elapsed() >= QUERY_BUDGET {
+    while let Some((node, depth)) = stack.pop() {
+        visited += 1;
+        if visited > MAX_NODES || depth > MAX_DEPTH {
             return None;
         }
-        let mut objects: [Option<IWbemClassObject>; BATCH] = std::array::from_fn(|_| None);
-        let mut returned = 0;
-        // SAFETY: initialized output array and count. Wait in bounded batches.
-        let status = unsafe { enumerator.Next(200, &mut objects, &mut returned) };
-        if status.is_err() || returned as usize > BATCH {
-            return None;
-        }
-        count += returned as usize;
-        if count > MAX_ROWS {
-            return None;
-        }
-        for object in objects.into_iter().take(returned as usize).flatten() {
-            if let Some(row) = parse_row(&object) {
-                let id = row.id.clone();
-                if rows.insert(id.clone(), row).is_some() {
-                    duplicates.insert(id);
-                }
+        let node = node.as_object()?;
+        if let Some(id) = node.get("SensorId").and_then(Value::as_str)
+            && !id.is_empty()
+            && valid_sensor_id(id)
+            && let Some(kind) = node
+                .get("Type")
+                .and_then(Value::as_str)
+                .and_then(SensorKind::parse)
+        {
+            let name = node
+                .get("Text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(128)
+                .collect();
+            // Null, missing, string "NaN"/"Infinity" and formatted text
+            // remain unavailable. A real numerical zero is valid.
+            let value = node
+                .get("RawValue")
+                .and_then(Value::as_f64)
+                .filter(|value| kind.accepts(*value));
+            let row = SensorChoice {
+                id: id.to_owned(),
+                reading: SensorReading { name, kind, value },
+            };
+            if rows.insert(id.to_owned(), row).is_some() {
+                duplicates.insert(id.to_owned());
+            }
+            if rows.len() > MAX_ROWS {
+                return None;
             }
         }
-        // WBEM_S_FALSE signals end-of-enumeration (possibly a final partial
-        // batch); WBEM_S_TIMEDOUT is not a successful empty inventory.
-        if status.0 == 1 {
-            break;
-        }
-        if status.0 != 0 && status.0 != 0x40004 {
-            return None;
-        }
-        if returned == 0 && status.0 == 0 {
-            return None;
+        if let Some(children) = node.get("Children") {
+            let children = children.as_array()?;
+            if stack.len() + visited + children.len() > MAX_NODES {
+                return None;
+            }
+            stack.extend(children.iter().map(|child| (child, depth + 1)));
         }
     }
     for id in duplicates {
@@ -282,6 +177,105 @@ fn query(service: &IWbemServices, stop: &AtomicBool) -> Option<SensorSources> {
         available: true,
         sensors: rows.into_values().collect(),
     })
+}
+
+fn response_length(header: &[u8]) -> Option<usize> {
+    let header = std::str::from_utf8(header).ok()?;
+    let mut lines = header.split("\r\n");
+    let status = lines.next()?;
+    let mut parts = status.split_whitespace();
+    if !matches!(parts.next()?, "HTTP/1.0" | "HTTP/1.1") || parts.next()? != "200" {
+        return None;
+    }
+    let mut length = None;
+    let mut json = false;
+    for line in lines.filter(|line| !line.is_empty()) {
+        let (key, value) = line.split_once(':')?;
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("Content-Length") {
+            if length.is_some() {
+                return None;
+            }
+            length = Some(value.parse::<usize>().ok()?);
+        } else if key.eq_ignore_ascii_case("Content-Type") {
+            json = value
+                .split(';')
+                .next()?
+                .trim()
+                .eq_ignore_ascii_case("application/json");
+        } else if key.eq_ignore_ascii_case("Transfer-Encoding")
+            || (key.eq_ignore_ascii_case("Content-Encoding")
+                && !value.eq_ignore_ascii_case("identity"))
+        {
+            return None;
+        }
+    }
+    length.filter(|length| json && *length > 0 && *length <= MAX_BODY)
+}
+
+fn read_chunk(
+    stream: &mut TcpStream,
+    buffer: &mut [u8],
+    deadline: Instant,
+    stop: &AtomicBool,
+) -> Option<usize> {
+    if stop.load(Ordering::Acquire) {
+        return None;
+    }
+    let remaining = deadline.checked_duration_since(Instant::now())?;
+    if remaining.is_zero() {
+        return None;
+    }
+    stream.set_read_timeout(Some(remaining)).ok()?;
+    stream.read(buffer).ok()
+}
+
+// Use a fixed IPv4 loopback address, no DNS, proxies, redirects, credentials,
+// cookies, arbitrary paths or POST methods. The upstream implementation
+// writes an explicit Content-Length and supports identity encoding.
+fn query(stop: &AtomicBool) -> Option<SensorSources> {
+    let deadline = Instant::now() + QUERY_BUDGET;
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, PORT));
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(500)).ok()?;
+    if stop.load(Ordering::Acquire) {
+        return None;
+    }
+    stream.set_write_timeout(Some(Duration::from_millis(500))).ok()?;
+    stream
+        .write_all(b"GET /data.json HTTP/1.0\r\nHost: 127.0.0.1:8085\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
+        .ok()?;
+    let mut buffer = [0u8; 8192];
+    let mut data = Vec::new();
+    let header_end = loop {
+        let count = read_chunk(&mut stream, &mut buffer, deadline, stop)?;
+        if count == 0 {
+            return None;
+        }
+        data.extend_from_slice(&buffer[..count]);
+        if let Some(index) = data.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+            if index > MAX_HEADER {
+                return None;
+            }
+            break index + 4;
+        }
+        if data.len() > MAX_HEADER {
+            return None;
+        }
+    };
+    let length = response_length(&data[..header_end])?;
+    let body = &mut data.split_off(header_end);
+    if body.len() > length {
+        return None;
+    }
+    while body.len() < length {
+        let wanted = (length - body.len()).min(buffer.len());
+        let count = read_chunk(&mut stream, &mut buffer[..wanted], deadline, stop)?;
+        if count == 0 {
+            return None;
+        }
+        body.extend_from_slice(&buffer[..count]);
+    }
+    parse_inventory(body)
 }
 
 static COLLECTING: AtomicBool = AtomicBool::new(false);
@@ -322,20 +316,12 @@ impl SensorReader {
             .name("aether-lhm".into())
             .spawn(move || {
                 let _guard = guard;
-                let Some(_apartment) = Apartment::new() else {
-                    return;
-                };
-                let mut service = None;
                 while !cancelled.load(Ordering::Acquire) {
                     let started = Instant::now();
-                    if service.is_none() {
-                        service = connect();
-                    }
-                    let sample = service.as_ref().and_then(|svc| query(svc, &cancelled));
+                    let sample = query(&cancelled);
                     let wait = if sample.is_some() {
                         interval
                     } else {
-                        service = None;
                         RETRY
                     };
                     if let Ok(mut output) = output.lock() {
@@ -381,6 +367,36 @@ mod tests {
             Some(SensorKind::Temperature)
         );
         assert_eq!(SensorKind::parse("Control"), None);
+    }
+
+    #[test]
+    fn reads_nested_raw_values_without_interpreting_formatted_text() {
+        let body = br#"{"Text":"Sensor","Children":[{"Text":"PC","Children":[
+            {"SensorId":"/amdcpu/0/temperature/0","Type":"Temperature","Text":"CPU Package","RawValue":55.5,"Value":"130 F","Children":[]},
+            {"SensorId":"/gpu/0/fan/0","Type":"Fan","Text":"Fan","RawValue":0,"Children":[]},
+            {"SensorId":"/gpu/0/power/0","Type":"Power","Text":"Power","RawValue":"NaN","Children":[]},
+            {"SensorId":"/gpu/0/control/0","Type":"Control","Text":"Control","RawValue":50,"Children":[]}
+        ]}]}"#;
+        let inventory = parse_inventory(body).unwrap();
+        assert_eq!(inventory.sensors.len(), 3);
+        assert_eq!(
+            inventory.reading("/amdcpu/0/temperature/0").unwrap().value,
+            Some(55.5)
+        );
+        assert_eq!(inventory.reading("/gpu/0/fan/0").unwrap().value, Some(0.0));
+        assert_eq!(inventory.reading("/gpu/0/power/0").unwrap().value, None);
+        assert!(parse_inventory(b"{}").is_none());
+    }
+
+    #[test]
+    fn rejects_redirects_unbounded_or_ambiguous_http_responses() {
+        assert_eq!(
+            response_length(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 42\r\n\r\n"),
+            Some(42)
+        );
+        assert!(response_length(b"HTTP/1.1 302 Found\r\nLocation: http://example.com/\r\n\r\n").is_none());
+        assert!(response_length(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 99999999\r\n\r\n").is_none());
+        assert!(response_length(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 42\r\nContent-Length: 5\r\n\r\n").is_none());
     }
 
     #[test]
