@@ -11,6 +11,8 @@
     "allow-get-io-sources",
     "allow-get-media-sources",
     "allow-save-widgets",
-    "allow-edit-widgets"
+    "allow-edit-widgets",
+    "allow-get-dock",
+    "allow-save-dock"
   ]
 }

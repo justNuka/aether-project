@@ -2,6 +2,7 @@
 
 mod benchmark;
 mod desktop;
+mod dock;
 mod settings;
 mod tray;
 mod widget_model;
@@ -23,9 +24,11 @@ fn main() {
         }))
         .manage(desktop::PreviewGate::default())
         .manage(widgets::WidgetGate::default())
+        .manage(dock::DockGate::default())
         .setup(|app| {
             tray::setup(app.handle())?;
             widgets::restore_at_startup(app.handle().clone());
+            dock::restore_at_startup(app.handle().clone());
             benchmark::start(app.handle().clone());
             Ok(())
         })
@@ -49,7 +52,10 @@ fn main() {
             widgets::control_media,
             widgets::save_widgets,
             widgets::edit_widgets,
-            widgets::drag_widget
+            widgets::drag_widget,
+            dock::get_dock,
+            dock::save_dock,
+            dock::launch_dock_item
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Aether Desktop")

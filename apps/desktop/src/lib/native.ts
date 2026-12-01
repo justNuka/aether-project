@@ -163,3 +163,30 @@ export interface MediaSources {
 export function getMediaSources(): Promise<MediaSources> {
   return invoke<MediaSources>("get_media_sources");
 }
+
+export type DockItem = "explorer" | "settings";
+
+export interface DockConfig {
+  schemaVersion: number;
+  enabled: boolean;
+  monitor: string;
+  items: DockItem[];
+  locale: "en" | "fr";
+  opacity: number;
+}
+
+export interface DockSnapshot {
+  config: DockConfig;
+  monitors: MonitorInfo[];
+  active: boolean;
+  effectiveMonitor: string | null;
+  error: string | null;
+}
+
+export function getDock(): Promise<DockSnapshot> {
+  return invoke<DockSnapshot>("get_dock");
+}
+
+export function saveDock(config: DockConfig): Promise<DockSnapshot> {
+  return invoke<DockSnapshot>("save_dock", { config });
+}

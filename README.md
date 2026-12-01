@@ -4,7 +4,7 @@
 
 Aether Desktop is a planned lightweight, modular desktop customization application for Windows, built with Rust, Tauri and modern web technologies. Aether Project is the monorepo for the application and its shared ecosystem.
 
-**Status:** 0.2.2 native widget feature scope complete for the development milestone / pre-alpha. Custom Dock (0.3.0) is next. Compatibility and release gates remain; no public release is available.
+**Status:** 0.3.0 dock foundation in development / pre-alpha. Native widget feature scope is closed for 0.2.2. Compatibility and release gates remain; no public release is available.
 
 ## Vision
 
@@ -73,3 +73,7 @@ Network and fixed-volume monitoring add local interface/drive selection, receive
 Local media widgets use Windows GSMTC to show selected playback metadata, artwork and timeline. Playback controls are opt-in and use an independent interactive tile; passive media shares the normal click-through renderer. See [ADR 0017](docs/adr/0017-local-media-sessions.md).
 
 Advanced hardware sensors remain a research topic. The optional [developer-only probe](tools/hardware-probe/README.md) is not part of Aether's runtime. Standard-user CPU measurements were unusable on the tested machine; production integration is deferred ([ADR 0019](docs/adr/0019-advanced-hardware-provider.md)). No driver or .NET runtime is required for Aether itself.
+
+### Custom dock foundation
+
+Enable the independent dock in Settings > Custom dock, select a display and save. The first slice supports fixed Explorer and Windows Settings shortcuts, ordering and opacity; the native taskbar stays intact. Configuration is stored separately in `dock.json`. Windows runtime and performance acceptance remain pending; see ADR 0020 and the dock test plan.

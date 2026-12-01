@@ -68,6 +68,9 @@ pub mod io_metrics;
 pub mod media;
 
 #[cfg(windows)]
+pub mod launcher;
+
+#[cfg(windows)]
 pub mod focus;
 
 #[cfg(windows)]

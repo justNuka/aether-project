@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-dock"
+description = "Enables the save_dock command without any pre-configured scope."
+commands.allow = ["save_dock"]
+
+[[permission]]
+identifier = "deny-save-dock"
+description = "Denies the save_dock command without any pre-configured scope."
+commands.deny = ["save_dock"]

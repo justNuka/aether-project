@@ -373,9 +373,10 @@ pub fn request_shutdown(app: AppHandle) {
             }
             state.status = PreviewStatus::default();
         }
+        crate::dock::shutdown(&app);
         crate::widgets::shutdown(&app);
         crate::benchmark::cleanup(&app);
-        eprintln!("Aether shutdown: previews and widgets stopped");
+        eprintln!("Aether shutdown: previews, dock and widgets stopped");
         // Explicitly remove the one registered tray icon, then destroy settings.
         // Queue exit after destruction requests instead of exiting from the menu.
         if let Err(error) = app.run_on_main_thread({
